@@ -4285,7 +4285,61 @@ def home():
     content = f"""
     
       <style>
-      .home-stats .live-visitor-stat{{border-left:1px solid var(--sig-line);padding:5px 24px 5px 0;display:flex;flex-direction:column;gap:8px;justify-content:center}}
+      /* ARIO homepage visual upgrade: additive styles only */
+      .signature-home{{isolation:isolate;position:relative;overflow:visible}}
+      .signature-home:before{{content:"";position:absolute;z-index:0;inset:0 0 auto;height:1150px;pointer-events:none;background:radial-gradient(ellipse at 12% 18%,rgba(70,115,255,.13),transparent 34%),radial-gradient(ellipse at 88% 42%,rgba(45,213,190,.10),transparent 32%);}}
+      .signature-home:after{{content:"";position:absolute;z-index:0;top:0;left:0;right:0;height:900px;pointer-events:none;opacity:.22;background-image:radial-gradient(rgba(196,220,255,.65) .7px,transparent .9px);background-size:34px 34px;mask-image:linear-gradient(#000,transparent 88%);animation:arioStarDrift 38s linear infinite}}
+      @keyframes arioStarDrift{{to{{background-position:120px 180px}}}}
+      .signature-hero{{isolation:isolate}}
+      .signature-hero:before{{content:"";position:absolute;z-index:1;inset:-35%;pointer-events:none;background:conic-gradient(from 40deg at 72% 45%,transparent 0 27%,rgba(103,146,255,.09) 33%,transparent 43% 68%,rgba(103,235,211,.08) 76%,transparent 85%);filter:blur(35px);animation:arioAurora 24s ease-in-out infinite alternate}}
+      @keyframes arioAurora{{to{{transform:translate3d(-2%,2%,0) rotate(14deg) scale(1.08)}}}}
+      .ario-hero-orbit{{position:absolute;z-index:2;left:clamp(22px,8vw,150px);top:50%;width:clamp(245px,30vw,420px);aspect-ratio:1;transform:translateY(-48%);display:grid;place-items:center;pointer-events:none;opacity:.92;filter:drop-shadow(0 24px 60px rgba(0,0,0,.25))}}
+      .ario-orbit-ring{{position:absolute;inset:8%;border:1px solid rgba(177,207,255,.27);border-radius:50%;box-shadow:inset 0 0 45px rgba(111,157,255,.07),0 0 45px rgba(94,143,255,.08)}}
+      .ario-orbit-ring-one{{transform:rotateX(64deg) rotate(-24deg);animation:arioOrbitSpin 22s linear infinite}}
+      .ario-orbit-ring-two{{inset:17%;transform:rotateY(67deg) rotate(30deg);border-color:rgba(132,238,220,.31);animation:arioOrbitSpinReverse 27s linear infinite}}
+      @keyframes arioOrbitSpin{{to{{transform:rotateX(64deg) rotate(336deg)}}}}
+      @keyframes arioOrbitSpinReverse{{to{{transform:rotateY(67deg) rotate(-330deg)}}}}
+      .ario-orbit-core{{width:39%;aspect-ratio:1;border-radius:34%;display:grid;place-items:center;position:relative;background:linear-gradient(145deg,rgba(255,255,255,.23),rgba(112,161,255,.09) 42%,rgba(10,31,59,.78));border:1px solid rgba(219,235,255,.42);box-shadow:inset 0 1px 1px rgba(255,255,255,.42),0 0 55px rgba(103,169,255,.28),0 22px 65px rgba(0,0,0,.24);backdrop-filter:blur(16px);animation:arioCoreFloat 6s ease-in-out infinite}}
+      .ario-orbit-core:before{{content:"";position:absolute;inset:9px;border:1px solid rgba(184,222,255,.22);border-radius:28%}}
+      .ario-orbit-core span{{font:900 clamp(5rem,10vw,9rem)/1 Arial,sans-serif;letter-spacing:-.1em;padding-right:.1em;background:linear-gradient(145deg,#fff 8%,#a8d6ff 48%,#83ecd8 92%);-webkit-background-clip:text;background-clip:text;color:transparent;text-shadow:0 12px 40px rgba(125,197,255,.15)}}
+      .ario-orbit-core i{{position:absolute;width:12px;height:12px;border-radius:50%;right:13%;top:14%;background:#9ff5df;box-shadow:0 0 22px #9ff5df}}
+      @keyframes arioCoreFloat{{50%{{transform:translateY(-12px) rotate(3deg)}}}}
+      .ario-orbit-chip{{position:absolute;padding:8px 13px;border-radius:999px;border:1px solid rgba(197,220,255,.27);background:rgba(8,26,49,.65);color:#dceaff;font:800 .62rem/1 Arial,sans-serif;letter-spacing:2px;backdrop-filter:blur(12px);box-shadow:0 10px 25px rgba(0,0,0,.18);animation:arioChipFloat 5s ease-in-out infinite}}
+      .ario-chip-one{{top:18%;right:13%}}.ario-chip-two{{bottom:20%;right:5%;animation-delay:-1.7s}}.ario-chip-three{{bottom:14%;left:14%;animation-delay:-3s}}
+      @keyframes arioChipFloat{{50%{{transform:translateY(-9px)}}}}
+      .signature-hero .hero-content{{z-index:4;max-width:min(790px,68%)}}
+      .signature-hero .hero-overline{{animation:arioFadeUp .8s both}}
+      .signature-hero .hero-content h1{{animation:arioFadeUp .9s .12s both}}
+      .signature-hero .hero-content p{{animation:arioFadeUp .9s .23s both}}
+      .signature-hero .hero-cta{{animation:arioFadeUp .9s .34s both}}
+      @keyframes arioFadeUp{{from{{opacity:0;transform:translateY(18px)}}to{{opacity:1;transform:translateY(0)}}}}
+      .signature-home .ario-quick-access a,.signature-home .editorial-card,.signature-home .ario-home-news-card,.signature-home .feature-band{{transform:translateZ(0);transition:transform .38s cubic-bezier(.2,.75,.25,1),border-color .38s,box-shadow .38s,filter .38s}}
+      .signature-home .ario-quick-access a:hover{{transform:translateY(-6px);box-shadow:0 20px 42px rgba(0,0,0,.2),0 0 0 1px rgba(146,202,255,.15)}}
+      .signature-home .editorial-card:hover,.signature-home .ario-home-news-card:hover{{transform:translateY(-9px);box-shadow:0 24px 55px rgba(0,0,0,.22);filter:saturate(1.08)}}
+      .signature-home .editorial-card-image{{position:relative;overflow:hidden}}
+      .signature-home .editorial-card-image:after{{content:"";position:absolute;inset:0;background:linear-gradient(115deg,transparent 25%,rgba(255,255,255,.16) 48%,transparent 68%);transform:translateX(-130%);transition:transform .85s ease}}
+      .signature-home .editorial-card:hover .editorial-card-image:after{{transform:translateX(130%)}}
+      .signature-home .home-stats>div{{position:relative;overflow:hidden;transition:transform .3s,border-color .3s,box-shadow .3s}}
+      .signature-home .home-stats>div:after{{content:"";position:absolute;inset:auto -30% -70% auto;width:170px;height:170px;border-radius:50%;background:radial-gradient(circle,rgba(117,180,255,.16),transparent 68%);pointer-events:none}}
+      .signature-home .home-stats>div:hover{{transform:translateY(-5px);border-color:rgba(151,210,255,.42);box-shadow:0 20px 42px rgba(0,0,0,.2)}}
+      .ario-scroll-progress{{position:fixed;z-index:99998;top:0;left:0;width:100%;height:3px;pointer-events:none;background:rgba(255,255,255,.06)}}
+      .ario-scroll-progress span{{display:block;width:0;height:100%;background:linear-gradient(90deg,#79a7ff,#83ecd8,#d8c2ff);box-shadow:0 0 14px rgba(131,236,216,.65);transform-origin:left}}
+      .ario-pointer-glow{{position:fixed;z-index:1;left:0;top:0;width:260px;height:260px;border-radius:50%;pointer-events:none;opacity:0;background:radial-gradient(circle,rgba(112,163,255,.11),transparent 68%);transform:translate(-50%,-50%);transition:opacity .3s}}
+      .ario-motion-ready .ario-entrance{{opacity:0;transform:translateY(25px);transition:opacity .75s ease,transform .75s cubic-bezier(.2,.75,.25,1)}}
+      .ario-motion-ready .ario-entrance.ario-in{{opacity:1;transform:translateY(0)}}
+      body[data-theme="light"] .ario-orbit-core{{background:linear-gradient(145deg,rgba(255,255,255,.8),rgba(153,185,255,.25),rgba(226,246,255,.7));border-color:rgba(75,112,170,.35)}}
+      body[data-theme="light"] .ario-orbit-chip{{background:rgba(255,255,255,.75);color:#29415f;border-color:rgba(72,108,165,.22)}}
+      @media(max-width:900px){{.ario-hero-orbit{{left:2%;width:265px;opacity:.42}}.signature-hero .hero-content{{max-width:78%}}}}
+      @media(max-width:600px){{.ario-hero-orbit{{width:190px;left:-22px;top:76%;opacity:.3}}.signature-hero .hero-content{{max-width:100%}}.ario-orbit-chip{{font-size:.48rem;padding:6px 9px}}.ario-scroll-progress{{height:2px}}.ario-pointer-glow{{display:none}}}}
+      @media(hover:none){{.ario-pointer-glow{{display:none}}}}
+      @media(prefers-reduced-motion:reduce){{.signature-home:after,.signature-hero:before,.ario-orbit-ring,.ario-orbit-core,.ario-orbit-chip,.signature-hero .hero-overline,.signature-hero .hero-content h1,.signature-hero .hero-content p,.signature-hero .hero-cta{{animation:none!important}}.ario-motion-ready .ario-entrance{{opacity:1;transform:none;transition:none}}.signature-home *{{scroll-behavior:auto!important;transition-duration:.01ms!important}}}}
+      .ario-feature-launchpad{{position:relative;z-index:2;width:min(1240px,calc(100% - 64px));margin:48px auto 30px;padding:clamp(25px,4vw,48px);border:1px solid rgba(164,194,231,.16);border-radius:30px;background:linear-gradient(145deg,rgba(19,42,70,.78),rgba(7,23,43,.72));box-shadow:0 25px 70px rgba(0,0,0,.16);backdrop-filter:blur(16px)}}
+      .ario-launchpad-heading{{margin-bottom:25px}}.ario-launchpad-heading>span{{color:#91c9e9;font-size:.68rem;font-weight:900;letter-spacing:2.5px}}.ario-launchpad-heading h2{{margin:10px 0;font-size:clamp(1.55rem,3vw,2.45rem);color:#f2f6ff;font-weight:900}}.ario-launchpad-heading h2 em{{font-style:normal;color:#9fe8dc}}.ario-launchpad-heading p{{margin:0;color:#aebed2;font-size:.9rem;line-height:2}}
+      .ario-launchpad-grid{{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px}}.ario-launch-card{{position:relative;min-height:205px;display:flex;flex-direction:column;align-items:flex-start;padding:23px 20px 20px;border:1px solid rgba(167,199,239,.16);border-radius:21px;background:linear-gradient(145deg,rgba(255,255,255,.075),rgba(255,255,255,.025));color:#eff6ff;text-decoration:none;overflow:hidden;transition:transform .3s,border-color .3s,background .3s,box-shadow .3s}}.ario-launch-card:before{{content:"";position:absolute;width:150px;height:150px;left:-65px;bottom:-85px;border-radius:50%;background:radial-gradient(circle,rgba(113,171,255,.18),transparent 70%);transition:transform .4s}}.ario-launch-card:hover{{transform:translateY(-7px);border-color:rgba(146,214,238,.45);background:linear-gradient(145deg,rgba(255,255,255,.11),rgba(255,255,255,.04));box-shadow:0 20px 42px rgba(0,0,0,.18)}}.ario-launch-card:hover:before{{transform:scale(1.5)}}.ario-launch-card>i:first-child{{width:43px;height:43px;display:grid;place-items:center;border-radius:14px;margin-bottom:18px;color:#a7e9e0;background:rgba(111,210,205,.12);font-size:1.1rem}}.ario-launch-kicker{{color:#91a9c5;font-size:.59rem;font-weight:900;letter-spacing:1.8px}}.ario-launch-card>b{{margin-top:7px;font-size:1rem}}.ario-launch-card>small{{margin-top:7px;color:#aebed2;font-size:.76rem;line-height:1.9}}.ario-launch-arrow{{position:absolute;left:18px;top:20px;color:#9dbde2;opacity:.7;transition:transform .25s}}.ario-launch-card:hover .ario-launch-arrow{{transform:translateX(-5px);opacity:1}}
+      body[data-theme="light"] .ario-feature-launchpad{{background:linear-gradient(145deg,rgba(255,255,255,.92),rgba(235,243,255,.88));border-color:rgba(89,121,170,.2);box-shadow:0 20px 55px rgba(43,73,125,.1)}}body[data-theme="light"] .ario-launchpad-heading h2,body[data-theme="light"] .ario-launch-card{{color:#172b45}}body[data-theme="light"] .ario-launchpad-heading p,body[data-theme="light"] .ario-launch-card>small{{color:#5b6e87}}body[data-theme="light"] .ario-launch-card{{background:linear-gradient(145deg,#fff,#f2f6fc);border-color:#dce6f3}}body[data-theme="light"] .ario-launch-kicker{{color:#64809f}}
+      @media(max-width:900px){{.ario-feature-launchpad{{width:calc(100% - 44px)}}.ario-launchpad-grid{{grid-template-columns:repeat(2,minmax(0,1fr))}}}}
+      @media(max-width:600px){{.ario-feature-launchpad{{width:calc(100% - 30px);padding:22px 17px;margin:30px auto;border-radius:23px}}.ario-launchpad-grid{{grid-template-columns:1fr;gap:11px}}.ario-launch-card{{min-height:170px;padding:19px}}}}
+      .home-stats .live-visitor-stat{{{{border-left:1px solid var(--sig-line);padding:5px 24px 5px 0;display:flex;flex-direction:column;gap:8px;justify-content:center}}
       .home-stats .live-visitor-stat strong{{font-family:var(--sig-serif);font-size:3.3rem;font-weight:400;color:var(--sig-accent);line-height:1}}
       .home-stats .live-visitor-stat span{{color:#a9b4c3;font-size:.82rem}}
       .home-stats .live-visitor-stat small{{display:flex;align-items:center;gap:7px;color:#9eacbd;font-size:.72rem;margin-top:3px}}
@@ -4298,6 +4352,14 @@ def home():
         <div class="hero-photo" role="img" aria-label="فضای یادگیری و مدرسه"></div>
         <div class="hero-shade"></div>
         <div class="hero-grain"></div>
+        <div class="ario-hero-orbit" aria-hidden="true">
+          <div class="ario-orbit-ring ario-orbit-ring-one"></div>
+          <div class="ario-orbit-ring ario-orbit-ring-two"></div>
+          <div class="ario-orbit-core"><span>A</span><i></i></div>
+          <b class="ario-orbit-chip ario-chip-one">LEARN</b>
+          <b class="ario-orbit-chip ario-chip-two">CREATE</b>
+          <b class="ario-orbit-chip ario-chip-three">GROW</b>
+        </div>
         <div class="hero-content" data-reveal>
           <div class="hero-overline"><span class="overline-line"></span> مدرسه آریو مصلی‌نژاد <span class="overline-en">URMIA · IRAN</span></div>
           <h1>{title_text}<br><em>آینده را با هم می‌سازیم.</em></h1>
@@ -4313,6 +4375,15 @@ def home():
         <a href="/staff"><i class="fas fa-people-group"></i><span>آشنایی با کادر</span><i class="fas fa-arrow-left"></i></a>
         <a href="/library"><i class="fas fa-book-open"></i><span>کتابخانه</span><i class="fas fa-arrow-left"></i></a>
         <a href="/matrix" class="ario-matrix-quick-access" style="position:relative;overflow:hidden;border:1px solid rgba(125,211,252,.45);background:linear-gradient(135deg,rgba(76,29,149,.95),rgba(8,145,178,.85),rgba(12,31,54,.96));box-shadow:0 14px 34px rgba(6,182,212,.16);"><i class="fas fa-square-root-variable" style="background:linear-gradient(135deg,#7c3aed,#06b6d4);color:white;width:38px;height:38px;border-radius:12px;display:grid;place-items:center"></i><span style="color:#fff">MATRIX | ابزار هوشمند ریاضی</span><i class="fas fa-arrow-left" style="color:#a5f3fc"></i></a>
+      </section>
+      <section class="ario-feature-launchpad" aria-label="تجربه‌های تعاملی آریو">
+        <div class="ario-launchpad-heading"><span>EXPLORE THE CAMPUS</span><h2>یک قدم جلوتر از <em>یادگیری معمولی</em></h2><p>تمرین کن، کشف کن، رقابت کن و دستاوردهایت را ثبت کن.</p></div>
+        <div class="ario-launchpad-grid">
+          <a href="/ario/quest" class="ario-launch-card"><i class="fas fa-trophy"></i><span class="ario-launch-kicker">ARIO QUEST</span><b>مأموریت‌ها و رقابت</b><small>چالش‌ها را حل کن و در جدول برترین‌ها بدرخش.</small><span class="ario-launch-arrow"><i class="fas fa-arrow-left"></i></span></a>
+          <a href="/ario/science-lab" class="ario-launch-card"><i class="fas fa-flask"></i><span class="ario-launch-kicker">SCIENCE LAB</span><b>آزمایشگاه تعاملی</b><small>قانون‌های علوم را با آزمایش‌های مجازی کشف کن.</small><span class="ario-launch-arrow"><i class="fas fa-arrow-left"></i></span></a>
+          <a href="/ario/community" class="ario-launch-card"><i class="fas fa-comments"></i><span class="ario-launch-kicker">ARIO COMMUNITY</span><b>انجمن دانش‌آموزی</b><small>ایده‌ها و دستاوردهایت را با مدرسه به اشتراک بگذار.</small><span class="ario-launch-arrow"><i class="fas fa-arrow-left"></i></span></a>
+          <a href="/ario/digital-id" class="ario-launch-card"><i class="fas fa-id-card"></i><span class="ario-launch-kicker">DIGITAL ID</span><b>کارت دیجیتال آریو</b><small>نمایه و شناسه اختصاصی خودت را ببین.</small><span class="ario-launch-arrow"><i class="fas fa-arrow-left"></i></span></a>
+        </div>
       </section>
       <section class="intro-strip">
         <div class="intro-label">آریو، فراتر از کلاس درس</div>
@@ -4337,7 +4408,51 @@ def home():
       </section>
       <section class="home-bottom-cta"><span>هر روز، یک قدم به سوی آینده‌ای بهتر.</span><a href="/contact">با مدرسه در ارتباط باش <i class="fas fa-arrow-left"></i></a></section>
 
+      <div class="ario-scroll-progress" aria-hidden="true"><span id="arioScrollProgressFill"></span></div>
+      <div class="ario-pointer-glow" id="arioPointerGlow" aria-hidden="true"></div>
       <script>
+      (function () {{
+        const root = document.querySelector('.signature-home');
+        if (root) {{
+          const reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+          const revealItems = root.querySelectorAll('.intro-strip,.home-stats,.editorial-section,.feature-band,.ario-home-news,.home-bottom-cta,.ario-quick-access,.editorial-card,.ario-home-news-card');
+          if (!reduce && 'IntersectionObserver' in window) {{
+            revealItems.forEach((el, i) => {{ el.classList.add('ario-entrance'); el.style.transitionDelay = (Math.min(i % 4, 3) * 65) + 'ms'; }});
+            document.documentElement.classList.add('ario-motion-ready');
+            const io = new IntersectionObserver(entries => entries.forEach(entry => {{
+              if (entry.isIntersecting) {{ entry.target.classList.add('ario-in'); io.unobserve(entry.target); }}
+            }}), {{threshold: .12, rootMargin: '0px 0px -35px 0px'}});
+            revealItems.forEach(el => io.observe(el));
+          }}
+          const progress = document.getElementById('arioScrollProgressFill');
+          let ticking = false;
+          const updateProgress = () => {{
+            const max = document.documentElement.scrollHeight - window.innerHeight;
+            if (progress) progress.style.width = (max > 0 ? Math.min(100, window.scrollY / max * 100) : 0) + '%';
+            ticking = false;
+          }};
+          window.addEventListener('scroll', () => {{ if (!ticking) {{ ticking = true; window.requestAnimationFrame(updateProgress); }} }}, {{passive:true}});
+          updateProgress();
+          const glow = document.getElementById('arioPointerGlow');
+          if (glow && window.matchMedia('(hover:hover) and (pointer:fine)').matches) {{
+            window.addEventListener('pointermove', e => {{ glow.style.left = e.clientX + 'px'; glow.style.top = e.clientY + 'px'; glow.style.opacity = '.9'; }}, {{passive:true}});
+            document.addEventListener('pointerleave', () => glow.style.opacity = '0');
+          }}
+          if (!reduce) {{
+            root.querySelectorAll('.home-stats>div:not(.live-visitor-stat) strong').forEach(el => {{
+              const raw = el.textContent.trim(); const target = parseInt(raw.replace(/[^0-9]/g,''),10);
+              if (!Number.isFinite(target)) return;
+              el.dataset.arioTarget = String(target); el.textContent = '0'.padStart(raw.length,'0');
+              const counter = new IntersectionObserver(entries => entries.forEach(entry => {{
+                if (!entry.isIntersecting) return;
+                const start = performance.now(), duration = 1050;
+                const tick = now => {{ const t = Math.min(1,(now-start)/duration); const eased = 1-Math.pow(1-t,3); el.textContent = String(Math.round(target*eased)).padStart(raw.length,'0'); if(t<1) requestAnimationFrame(tick); }};
+                requestAnimationFrame(tick); counter.disconnect();
+              }}), {{threshold:.6}}); counter.observe(el);
+            }});
+          }}
+        }}
+      }})();
       (function () {{
         const daily = document.getElementById('dailyVisitorCount');
         const online = document.getElementById('onlineVisitorCount');
@@ -10293,6 +10408,24 @@ def _suite_init():
         );
         CREATE INDEX IF NOT EXISTS idx_teacher_tools_owner ON suite_teacher_tools(owner, kind, updated_at DESC);
         CREATE INDEX IF NOT EXISTS idx_teacher_tools_class ON suite_teacher_tools(class_id, kind, updated_at DESC);
+        CREATE TABLE IF NOT EXISTS ario_quest_missions (
+            id TEXT PRIMARY KEY, title TEXT NOT NULL, description TEXT NOT NULL,
+            question TEXT NOT NULL, answer_hash TEXT NOT NULL, points INTEGER NOT NULL DEFAULT 10,
+            active INTEGER NOT NULL DEFAULT 1, created_by TEXT NOT NULL DEFAULT 'system',
+            created_at TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS ario_quest_completions (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, mission_id TEXT NOT NULL REFERENCES ario_quest_missions(id),
+            username TEXT NOT NULL, points INTEGER NOT NULL, completed_at TEXT NOT NULL,
+            UNIQUE(mission_id, username)
+        );
+        CREATE INDEX IF NOT EXISTS idx_ario_quest_scores ON ario_quest_completions(username, completed_at);
+        CREATE TABLE IF NOT EXISTS ario_community_posts (
+            id TEXT PRIMARY KEY, username TEXT NOT NULL, title TEXT NOT NULL,
+            body TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending',
+            created_at TEXT NOT NULL, moderated_by TEXT NOT NULL DEFAULT '', moderated_at TEXT NOT NULL DEFAULT ''
+        );
+        CREATE INDEX IF NOT EXISTS idx_ario_community_status ON ario_community_posts(status, created_at DESC);
         ''')
         conn.execute('INSERT OR REPLACE INTO suite_meta(key,value) VALUES(?,?)', ('schema_version', _SUITE_SCHEMA_VERSION))
         conn.commit()
@@ -10535,6 +10668,10 @@ def _suite_nav(active=''):
     elif role == 'دانش‌آموز':
         items.append(('کارنامه من', f'/school/report-card/{session.get("username", "")}', 'fa-chart-line', 'report'))
     items.extend([
+        ('ARIO QUEST', '/ario/quest', 'fa-trophy', 'quest'),
+        ('آزمایشگاه علوم', '/ario/science-lab', 'fa-flask', 'science'),
+        ('انجمن آریو', '/ario/community', 'fa-users', 'community'),
+        ('کارت دیجیتال', '/ario/digital-id', 'fa-id-card', 'digital_id'),
         ('پیام‌ها', '/school/messages', 'fa-comments', 'messages'),
         ('تقویم', '/school/calendar', 'fa-calendar-days', 'calendar'),
         ('اعلان‌ها', '/school/notifications', 'fa-bell', 'notifications'),
@@ -11643,8 +11780,9 @@ ARIO_LOGIN_WINDOW_SECONDS = 15 * 60
 ARIO_LOGIN_LOCK_SECONDS = 10 * 60
 
 def _ario_login_rate_key(username):
-    remote = (request.headers.get('X-Forwarded-For', '').split(',')[0].strip()
-              or request.remote_addr or 'unknown')
+    # Do not trust a client-supplied X-Forwarded-For header. If proxy-aware
+    # handling is configured, Flask's remote_addr is the trusted client address.
+    remote = request.remote_addr or 'unknown'
     raw = f'{remote}|{str(username or "").strip().casefold()}'
     return hashlib.sha256(raw.encode('utf-8')).hexdigest()
 
@@ -11935,7 +12073,7 @@ body::after{content:"";position:fixed;inset:0;z-index:0;pointer-events:none;opac
           <button class="suggestion" data-prompt="یک برنامه یادگیری مرحله‌به‌مرحله برای من طراحی کن."><strong><span class="s-icon">◷</span>برنامه‌ریزی و یادگیری</strong><small>درس، مهارت و مدیریت زمان</small></button>
           <button class="suggestion" data-prompt="یک موضوع جالب را ساده و کامل برایم توضیح بده: "><strong><span class="s-icon">✧</span>کشف یک موضوع تازه</strong><small>هر سؤالی داری، از همین‌جا شروع کن</small></button>
         </div>
-        <div class="setup-note" id="setupNote">اتصال هوش مصنوعی هنوز تنظیم نشده است. مدیر سایت باید توکن و شناسه حساب Cloudflare را در بخش تنظیمات Cloudflare داخل فایل برنامه وارد کند. بعد از آن گفت‌وگو فعال می‌شود.</div>
+        <div class="setup-note" id="setupNote">اتصال هوش مصنوعی هنوز روی سرور تنظیم نشده است. مدیر سایت باید متغیرهای <b>CLOUDFLARE_API_TOKEN</b> و <b>CLOUDFLARE_ACCOUNT_ID</b> را در تنظیمات محیطی سرور قرار دهد. بعد از آن گفت‌وگو فعال می‌شود.</div>
       </div>
       <div class="messages" id="messages"></div>
     </section>
@@ -11994,20 +12132,12 @@ def ario_vyra_studio():
     response.headers['X-Content-Type-Options'] = 'nosniff'
     return response
 
-# Cloudflare Workers AI credentials.
-# Replace the two placeholder values below before uploading this file.
-# WARNING: If this repository is public, anyone can read the API token.
-CLOUDFLARE_API_TOKEN = 'cfut_WzAVHXZXLQX5EcP6ZQ5xscjMNmYVnwNuBPJYH4Svf8a15a53'
-CLOUDFLARE_ACCOUNT_ID = '3a0c16d4553bd9371aff924ac6d28ac6'
-CLOUDFLARE_DEFAULT_MODEL = '@cf/meta/llama-3.1-8b-instruct'
-
-
 @app.route('/api/vyra/status')
 def ario_vyra_status():
     """Expose Cloudflare Workers AI readiness without returning credentials."""
-    token = (os.environ.get('CLOUDFLARE_API_TOKEN') or CLOUDFLARE_API_TOKEN).strip()
-    account_id = (os.environ.get('CLOUDFLARE_ACCOUNT_ID') or CLOUDFLARE_ACCOUNT_ID).strip()
-    model = (os.environ.get('CLOUDFLARE_AI_MODEL') or CLOUDFLARE_DEFAULT_MODEL).strip()
+    token = os.environ.get('CLOUDFLARE_API_TOKEN', '').strip()
+    account_id = os.environ.get('CLOUDFLARE_ACCOUNT_ID', '').strip()
+    model = os.environ.get('CLOUDFLARE_AI_MODEL', '@cf/meta/llama-3.1-8b-instruct').strip()
     return {
         'app': 'AI',
         'public': True,
@@ -12030,13 +12160,12 @@ def ario_vyra_chat():
     if (origin and supplied_host != expected_host) or (not origin and referer_host != expected_host):
         return {'ok': False, 'error': 'درخواست از مبدأ نامعتبر رد شد.'}, 403
 
-    api_token = (os.environ.get('CLOUDFLARE_API_TOKEN') or CLOUDFLARE_API_TOKEN).strip()
-    account_id = (os.environ.get('CLOUDFLARE_ACCOUNT_ID') or CLOUDFLARE_ACCOUNT_ID).strip()
-    if (not api_token or api_token == 'PASTE_YOUR_CLOUDFLARE_API_TOKEN_HERE'
-            or not account_id or account_id == 'PASTE_YOUR_CLOUDFLARE_ACCOUNT_ID_HERE'):
+    api_token = os.environ.get('CLOUDFLARE_API_TOKEN', '').strip()
+    account_id = os.environ.get('CLOUDFLARE_ACCOUNT_ID', '').strip()
+    if not api_token or not account_id:
         return {
             'ok': False,
-            'error': 'ابتدا مقدار CLOUDFLARE_API_TOKEN و CLOUDFLARE_ACCOUNT_ID را در ابتدای بخش تنظیمات Cloudflare داخل فایل کد وارد کن.'
+            'error': 'اتصال Cloudflare Workers AI تنظیم نشده است. متغیرهای CLOUDFLARE_API_TOKEN و CLOUDFLARE_ACCOUNT_ID را در تنظیمات محیطی سرور قرار بده.'
         }, 503
 
     payload = request.get_json(silent=True) or {}
@@ -12070,9 +12199,9 @@ def ario_vyra_chat():
         return {'ok': False, 'error': 'کمی صبر کن و دوباره پیام بفرست.'}, 429
     session['_vyra_last_chat_ts'] = now
 
-    model = (os.environ.get('CLOUDFLARE_AI_MODEL') or CLOUDFLARE_DEFAULT_MODEL).strip()
+    model = os.environ.get('CLOUDFLARE_AI_MODEL', '@cf/meta/llama-3.1-8b-instruct').strip()
     if not model:
-        model = CLOUDFLARE_DEFAULT_MODEL
+        model = '@cf/meta/llama-3.1-8b-instruct'
     endpoint = (
         'https://api.cloudflare.com/client/v4/accounts/'
         + urllib.parse.quote(account_id, safe='')
@@ -12145,6 +12274,186 @@ def ario_vyra_chat():
     if not answer:
         return {'ok': False, 'error': 'مدل پاسخی تولید نکرد. دوباره پیام را ارسال کن.'}, 502
     return {'ok': True, 'reply': answer, 'model': model}, 200, {'Cache-Control': 'no-store'}
+
+# ======================================================================
+# ARIO EXPERIENCE PACK — Quest, Science Lab, Community and Digital ID
+# Additive SQLite features; never rewrite the legacy JSON or school tables.
+# ======================================================================
+
+def _ario_experience_init():
+    _suite_init()
+    conn = _suite_connect()
+    try:
+        # Seed small curriculum-aligned starter missions once. Answers are stored
+        # as SHA-256 digests, not readable plaintext.
+        seeds = [
+            ('quest_math_01', 'چالش ریاضی', 'یک پرسش کوتاه از ریاضی پایه هفتم تا نهم', 'حاصل ۱۲ × ۸ چند است؟', '96', 15),
+            ('quest_science_01', 'چالش علوم', 'دانش علمی خودت را امتحان کن', 'آب در فشار معمولی در چند درجه سانتی‌گراد می‌جوشد؟', '100', 15),
+            ('quest_logic_01', 'چالش هوش', 'یک تمرین ساده برای تقویت استدلال', 'عدد بعدی الگو چیست؟ ۲، ۴، ۸، ۱۶، ؟', '32', 20),
+        ]
+        for mid, title, desc, question, answer, points in seeds:
+            conn.execute('''INSERT OR IGNORE INTO ario_quest_missions
+                (id,title,description,question,answer_hash,points,active,created_by,created_at)
+                VALUES(?,?,?,?,?,?,1,'system',?)''',
+                (mid, title, desc, question, hashlib.sha256(answer.encode()).hexdigest(), points, _suite_now_label()))
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def _ario_feature_context():
+    context = _suite_current_context()
+    if not context:
+        return None
+    _ario_experience_init()
+    return context
+
+
+@app.route('/ario/quest', methods=['GET', 'POST'])
+def ario_quest():
+    context = _ario_feature_context()
+    if not context:
+        return redirect(url_for('index'))
+    data, portal, username, role, account = context
+    message = ''
+    if request.method == 'POST':
+        if not _school_valid_csrf():
+            abort(400)
+        mission_id = str(request.form.get('mission_id', '')).strip()[:80]
+        answer = str(request.form.get('answer', '')).strip().translate(_ARIO_DIGITS_ASCII).casefold()
+        conn = _suite_connect()
+        try:
+            mission = conn.execute('SELECT * FROM ario_quest_missions WHERE id=? AND active=1', (mission_id,)).fetchone()
+            if not mission:
+                abort(404)
+            existing = conn.execute('SELECT 1 FROM ario_quest_completions WHERE mission_id=? AND username=?', (mission_id, username)).fetchone()
+            if existing:
+                message = 'این مأموریت را قبلاً تکمیل کرده‌ای.'
+            elif hmac.compare_digest(hashlib.sha256(answer.encode()).hexdigest(), mission['answer_hash']):
+                conn.execute('INSERT INTO ario_quest_completions(mission_id,username,points,completed_at) VALUES(?,?,?,?)',
+                             (mission_id, username, int(mission['points']), _suite_now_label()))
+                conn.commit()
+                _suite_audit(username, 'تکمیل مأموریت آریو', mission_id, f"{mission['points']} امتیاز")
+                message = f"آفرین! {mission['points']} امتیاز به حساب آموزشی تو اضافه شد."
+            else:
+                message = 'پاسخ درست نبود؛ دوباره تلاش کن.'
+        finally:
+            conn.close()
+    conn = _suite_connect()
+    try:
+        missions = conn.execute('SELECT * FROM ario_quest_missions WHERE active=1 ORDER BY created_at,id').fetchall()
+        done = {r['mission_id'] for r in conn.execute('SELECT mission_id FROM ario_quest_completions WHERE username=?', (username,)).fetchall()}
+        score = conn.execute('SELECT COALESCE(SUM(points),0) FROM ario_quest_completions WHERE username=?', (username,)).fetchone()[0]
+        leaderboard = conn.execute('''SELECT username,SUM(points) AS score,COUNT(*) AS completed
+            FROM ario_quest_completions GROUP BY username ORDER BY score DESC,completed DESC LIMIT 10''').fetchall()
+    finally:
+        conn.close()
+    cards = []
+    for m in missions:
+        completed = m['id'] in done
+        cards.append(f'''<article class="ario-school-panel"><div class="ario-school-section-head"><h2>{_school_html(m['title'])}</h2><span class="ario-school-chip">{int(m['points'])} امتیاز</span></div>
+        <p>{_school_html(m['description'])}</p><p><b>{_school_html(m['question'])}</b></p>
+        {('<span class="ario-school-chip">تکمیل‌شده</span>' if completed else f'''<form method="post" class="ario-school-form-grid"><input type="hidden" name="csrf_token" value="{_school_html(_school_csrf())}"><input type="hidden" name="mission_id" value="{_school_html(m['id'])}"><label class="ario-school-field">پاسخ تو<input name="answer" required maxlength="80" autocomplete="off"></label><button class="ario-school-btn primary" type="submit">ثبت پاسخ و دریافت امتیاز</button></form>''')}</article>''')
+    board = ''.join(f'<tr><td>{i}</td><td>{_school_html(_suite_user_label(data,r["username"]))}</td><td>{int(r["score"])}</td><td>{int(r["completed"])}</td></tr>' for i,r in enumerate(leaderboard,1)) or '<tr><td colspan="4">هنوز امتیازی ثبت نشده است.</td></tr>'
+    content = f'''<main class="ario-school-wrap"><section class="ario-school-hero"><span class="ario-school-eyebrow">ARIO QUEST • LEARN & LEVEL UP</span><h1>ماجراجویی یادگیری</h1><p>با حل چالش‌های کوتاه درسی امتیاز جمع کن و در جدول برترین‌ها پیشرفتت را ببین.</p><div class="ario-school-actions"><span class="ario-school-chip">امتیاز تو: {int(score)}</span><span class="ario-school-chip">مأموریت تکمیل‌شده: {len(done)}</span></div></section>
+    {f'<section class="ario-school-panel"><p>{_school_html(message)}</p></section>' if message else ''}<div class="ario-school-grid">{''.join(cards)}</div>
+    <section class="ario-school-panel"><h2>🏆 ۱۰ نفر برتر آریو</h2><div class="ario-school-table-wrap"><table class="ario-school-table"><thead><tr><th>رتبه</th><th>نام کاربری / نام نمایشی</th><th>امتیاز</th><th>مأموریت</th></tr></thead><tbody>{board}</tbody></table></div></section></main>'''
+    return _suite_page(content, 'ARIO QUEST', 'quest')
+
+
+@app.route('/ario/science-lab')
+def ario_science_lab():
+    context = _ario_feature_context()
+    if not context:
+        return redirect(url_for('index'))
+    data, portal, username, role, account = context
+    content = r'''<main class="ario-school-wrap"><section class="ario-school-hero"><span class="ario-school-eyebrow">ARIO SCIENCE LAB</span><h1>آزمایشگاه علوم</h1><p>آزمایش‌های تعاملی ساده برای مشاهده، تغییر متغیرها و یادگیری مفاهیم پایه علوم.</p></section>
+    <div class="ario-school-grid">
+    <article class="ario-school-panel"><h2>⚖️ چگالی و جرم</h2><p>جرم و حجم را تغییر بده و چگالی را محاسبه کن.</p><label class="ario-school-field">جرم (گرم)<input id="labMass" type="number" min="0" step="any" value="100"></label><label class="ario-school-field">حجم (سانتی‌متر مکعب)<input id="labVolume" type="number" min="0.01" step="any" value="50"></label><button class="ario-school-btn primary" onclick="densityLab()">محاسبه چگالی</button><p id="densityResult" aria-live="polite">چگالی: ۲ گرم بر سانتی‌متر مکعب</p></article>
+    <article class="ario-school-panel"><h2>🚲 سرعت، مسافت و زمان</h2><p>دو مقدار را وارد کن تا مقدار سوم محاسبه شود.</p><label class="ario-school-field">مسافت (کیلومتر)<input id="labDistance" type="number" min="0" step="any" value="12"></label><label class="ario-school-field">زمان (ساعت)<input id="labTime" type="number" min="0.01" step="any" value="2"></label><button class="ario-school-btn primary" onclick="speedLab()">محاسبه سرعت متوسط</button><p id="speedResult" aria-live="polite">سرعت: ۶ کیلومتر بر ساعت</p></article>
+    <article class="ario-school-panel"><h2>🔌 قانون اهم</h2><p>رابطه ولتاژ، جریان و مقاومت را بررسی کن.</p><label class="ario-school-field">ولتاژ (ولت)<input id="labVoltage" type="number" min="0" step="any" value="12"></label><label class="ario-school-field">مقاومت (اهم)<input id="labResistance" type="number" min="0.01" step="any" value="4"></label><button class="ario-school-btn primary" onclick="ohmLab()">محاسبه جریان</button><p id="ohmResult" aria-live="polite">جریان: ۳ آمپر</p></article>
+    </div><section class="ario-school-panel"><h2>روش استفاده</h2><p>مقادیر را تغییر بده و دوباره محاسبه کن. این شبیه‌سازها آموزشی‌اند و جایگزین آزمایش عملی با نظارت دبیر نیستند.</p></section></main>
+    <script>
+    const fmt=n=>Number(n).toLocaleString('fa-IR',{maximumFractionDigits:4});
+    function densityLab(){let m=Number(document.getElementById('labMass').value),v=Number(document.getElementById('labVolume').value);document.getElementById('densityResult').textContent=(m>=0&&v>0&&Number.isFinite(m/v))?'چگالی: '+fmt(m/v)+' گرم بر سانتی‌متر مکعب':'جرم و حجم معتبر وارد کن.'}
+    function speedLab(){let d=Number(document.getElementById('labDistance').value),t=Number(document.getElementById('labTime').value);document.getElementById('speedResult').textContent=(d>=0&&t>0)?'سرعت متوسط: '+fmt(d/t)+' کیلومتر بر ساعت':'مسافت و زمان معتبر وارد کن.'}
+    function ohmLab(){let v=Number(document.getElementById('labVoltage').value),r=Number(document.getElementById('labResistance').value);document.getElementById('ohmResult').textContent=(v>=0&&r>0)?'جریان: '+fmt(v/r)+' آمپر':'ولتاژ و مقاومت معتبر وارد کن.'}
+    </script>'''
+    return _suite_page(content, 'آزمایشگاه علوم', 'science')
+
+
+@app.route('/ario/community', methods=['GET', 'POST'])
+def ario_community():
+    context = _ario_feature_context()
+    if not context:
+        return redirect(url_for('index'))
+    data, portal, username, role, account = context
+    is_moderator = _suite_is_admin(role) or role == 'معلم'
+    notice = ''
+    if request.method == 'POST':
+        if not _school_valid_csrf():
+            abort(400)
+        action = str(request.form.get('action', 'create'))
+        conn = _suite_connect()
+        try:
+            if action == 'moderate' and is_moderator:
+                post_id = str(request.form.get('post_id', '')).strip()[:80]
+                decision = request.form.get('decision')
+                if decision not in ('approved', 'rejected'):
+                    abort(400)
+                conn.execute('UPDATE ario_community_posts SET status=?,moderated_by=?,moderated_at=? WHERE id=?',
+                             (decision, username, _suite_now_label(), post_id))
+                conn.commit()
+                _suite_audit(username, 'مدیریت انجمن آریو', post_id, decision)
+                notice = 'وضعیت نوشته به‌روزرسانی شد.'
+            elif action == 'create':
+                title = str(request.form.get('title', '')).strip()
+                body = str(request.form.get('body', '')).strip()
+                if not title or not body or len(title) > 100 or len(body) > 2000:
+                    notice = 'عنوان (حداکثر ۱۰۰ نویسه) و متن (حداکثر ۲۰۰۰ نویسه) را کامل کن.'
+                else:
+                    post_id = secrets.token_urlsafe(12)
+                    conn.execute('INSERT INTO ario_community_posts(id,username,title,body,status,created_at) VALUES(?,?,?,?,?,?)',
+                                 (post_id, username, title, body, 'approved' if is_moderator else 'pending', _suite_now_label()))
+                    conn.commit()
+                    notice = 'نوشته منتشر شد.' if is_moderator else 'نوشته ثبت شد و پس از تأیید دبیر یا مدیر نمایش داده می‌شود.'
+        finally:
+            conn.close()
+    conn = _suite_connect()
+    try:
+        posts = conn.execute('''SELECT * FROM ario_community_posts WHERE status='approved' OR username=? OR ?=1
+            ORDER BY created_at DESC LIMIT 80''', (username, 1 if is_moderator else 0)).fetchall()
+    finally:
+        conn.close()
+    cards=[]
+    for post in posts:
+        pending = post['status'] == 'pending'
+        status = 'در انتظار تأیید' if pending else ('رد شده' if post['status']=='rejected' else 'منتشرشده')
+        moderation = ''
+        if is_moderator and pending:
+            moderation = f'''<form method="post" class="ario-school-actions"><input type="hidden" name="csrf_token" value="{_school_html(_school_csrf())}"><input type="hidden" name="action" value="moderate"><input type="hidden" name="post_id" value="{_school_html(post['id'])}"><button class="ario-school-btn primary" name="decision" value="approved">تأیید و انتشار</button><button class="ario-school-btn" name="decision" value="rejected">رد نوشته</button></form>'''
+        cards.append(f'''<article class="ario-school-panel"><div class="ario-school-section-head"><h2>{_school_html(post['title'])}</h2><span class="ario-school-chip">{status}</span></div><p>{_school_html(_suite_user_label(data,post['username']))} · {_school_html(post['created_at'])}</p><p style="white-space:pre-wrap;line-height:2">{_school_html(post['body'])}</p>{moderation}</article>''')
+    form = f'''<section class="ario-school-panel"><h2>✍️ نوشته تازه</h2><form method="post"><input type="hidden" name="csrf_token" value="{_school_html(_school_csrf())}"><input type="hidden" name="action" value="create"><label class="ario-school-field">عنوان<input name="title" maxlength="100" required></label><label class="ario-school-field">متن<textarea name="body" rows="4" maxlength="2000" required></textarea></label><button class="ario-school-btn primary" type="submit">ثبت نوشته</button></form><p>برای حفظ امنیت و فضای محترمانه، نوشته دانش‌آموزان پس از بررسی دبیر یا مدیر منتشر می‌شود.</p></section>'''
+    content=f'''<main class="ario-school-wrap"><section class="ario-school-hero"><span class="ario-school-eyebrow">ARIO COMMUNITY</span><h1>انجمن آریو</h1><p>ایده‌ها، دستاوردهای درسی و تجربه‌های مفیدت را با جامعه مدرسه به اشتراک بگذار.</p></section>{f'<section class="ario-school-panel"><p>{_school_html(notice)}</p></section>' if notice else ''}{form}{''.join(cards) if cards else '<section class="ario-school-panel"><p>هنوز نوشته‌ای منتشر نشده است. اولین نوشته را ثبت کن.</p></section>'}</main>'''
+    return _suite_page(content, 'انجمن آریو', 'community')
+
+
+@app.route('/ario/digital-id')
+def ario_digital_id():
+    context = _ario_feature_context()
+    if not context:
+        return redirect(url_for('index'))
+    data, portal, username, role, account = context
+    full_name = str(account.get('full_name') or account.get('name') or username).strip()
+    class_id = account.get('school_class_id', '')
+    class_label = ''
+    if class_id and class_id in portal.get('classes', {}):
+        class_label = _school_class_label(portal['classes'][class_id])
+    # A non-secret stable display identifier; no account credentials are exposed.
+    public_id = hashlib.sha256(('ARIO-ID|' + username.casefold()).encode('utf-8')).hexdigest()[:12].upper()
+    content=f'''<main class="ario-school-wrap"><section class="ario-school-hero"><span class="ario-school-eyebrow">ARIO DIGITAL ID</span><h1>کارت هویت دیجیتال آریو</h1><p>نمایش اطلاعات پایه حساب کاربری در سامانه مدرسه.</p></section><section class="ario-school-panel" style="max-width:680px;margin:0 auto;border:1px solid rgba(142,231,209,.35);background:linear-gradient(145deg,#102c49,#071a2e);border-radius:24px;padding:28px"><div style="display:flex;justify-content:space-between;gap:14px;align-items:center"><b style="color:#8ee7d1;letter-spacing:2px">ARIO • DIGITAL CAMPUS</b><span class="ario-school-chip">کارت دیجیتال</span></div><div style="font-size:3rem;margin:28px 0 8px">🪪</div><h2 style="font-size:1.5rem;color:#fff">{_school_html(full_name)}</h2><p style="color:#c4d6e9">{_school_html(role)}</p><hr style="border-color:#ffffff22;margin:22px 0"><p>شناسه آریو: <b dir="ltr">{public_id}</b></p><p>نام کاربری: <b>{_school_html(username)}</b></p><p>کلاس: <b>{_school_html(class_label or ('—' if role != 'والد' else 'حساب والد'))}</b></p><p>وضعیت دسترسی: <b>{'تأییدشده' if _school_class_access_approved(account) else ('در انتظار بررسی' if role in ('دانش‌آموز','معلم') else 'فعال')}</b></p><p style="font-size:.78rem;color:#a9c1d9;margin-top:20px">این کارت برای نمایش داخل سامانه است و به‌تنهایی مدرک رسمی شناسایی یا مجوز ورود فیزیکی محسوب نمی‌شود.</p></section></main>'''
+    return _suite_page(content, 'کارت دیجیتال آریو', 'digital_id')
+
 
 # ==========================================
 # اجرای برنامه (مخصوص رندر و لوکال)
