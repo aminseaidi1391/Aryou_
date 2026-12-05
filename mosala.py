@@ -4150,12 +4150,9 @@ def logout():
 
 @app.route('/presence/heartbeat', methods=['POST'])
 def presence_heartbeat():
-    """Record an authenticated browser tab as active; no IP or sensitive data is stored."""
+    """Record a browser session as active; anonymous visitors remain unnamed."""
     username = session.get('username')
-    if not username:
-        return Response(json.dumps({'success': False, 'reason': 'login_required'}),
-                        status=401, mimetype='application/json',
-                        headers={'Cache-Control': 'no-store'})
+    is_guest = not bool(username)
 
     payload = request.get_json(silent=True) or {}
     client_id = str(payload.get('client_id', ''))[:100]
@@ -4165,11 +4162,26 @@ def presence_heartbeat():
     if not page.startswith('/') or page.startswith('//'):
         page = '/'
     now_ts = datetime.now().timestamp()
-    presence_key = f"{username}:{client_id}"
+    if is_guest:
+        guest_id = session.get('_ario_guest_presence_id')
+        if not guest_id:
+            guest_id = secrets.token_urlsafe(18)
+            session['_ario_guest_presence_id'] = guest_id
+        # One anonymous presence per browser session, even when several tabs are open.
+        presence_key = f"guest:{guest_id}"
+        presence_name = 'بازدیدکننده'
+        presence_role = 'بازدیدکننده'
+    else:
+        presence_key = f"{username}:{client_id}"
+        presence_name = str(username)[:80]
+        presence_role = str(session.get('role', ''))[:80]
     try:
         with _presence_db() as conn:
+            if not is_guest and session.get('_ario_guest_presence_id'):
+                conn.execute('DELETE FROM active_users WHERE presence_key = ?',
+                             (f"guest:{session.get('_ario_guest_presence_id')}",))
             conn.execute("INSERT INTO active_users(presence_key, username, role, page, last_seen) VALUES (?, ?, ?, ?, ?) ON CONFLICT(presence_key) DO UPDATE SET username=excluded.username, role=excluded.role, page=excluded.page, last_seen=excluded.last_seen",
-                (presence_key, str(username)[:80], str(session.get('role', ''))[:80], page, now_ts))
+                (presence_key, presence_name, presence_role, page, now_ts))
             conn.execute('DELETE FROM active_users WHERE last_seen < ?', (now_ts - 600,))
     except sqlite3.Error:
         return Response(json.dumps({'success': False, 'reason': 'presence_store_unavailable'}),
@@ -4213,7 +4225,7 @@ def admin_online_users():
     try:
         with _presence_db() as conn:
             conn.execute('DELETE FROM active_users WHERE last_seen < ?', (now_ts - 600,))
-            rows = conn.execute('SELECT username, role, page, last_seen FROM active_users WHERE last_seen >= ? ORDER BY last_seen DESC',
+            rows = conn.execute("SELECT username, role, page, last_seen FROM active_users WHERE last_seen >= ? AND role != 'بازدیدکننده' ORDER BY last_seen DESC",
                 (now_ts - ONLINE_WINDOW_SECONDS,)).fetchall()
     except sqlite3.Error:
         return Response(json.dumps({'success': False, 'error': 'presence_store_unavailable'}),
@@ -4262,14 +4274,25 @@ def visitor_stats():
     _DAILY_VISITORS[day_key].add(visitor_id)
 
     now_ts = now.timestamp()
-    _VISITOR_SESSIONS[visitor_id] = now_ts
-    for sid in list(_VISITOR_SESSIONS):
-        if now_ts - _VISITOR_SESSIONS[sid] > 120:
-            _VISITOR_SESSIONS.pop(sid, None)
+    # Presence is shared through SQLite, so the live count is consistent across workers.
+    # Logged-in users are counted once by username; guests once by browser-session key.
+    try:
+        with _presence_db() as conn:
+            conn.execute('DELETE FROM active_users WHERE last_seen < ?', (now_ts - ONLINE_WINDOW_SECONDS,))
+            online_count = conn.execute("""
+                SELECT COUNT(*) FROM (
+                    SELECT CASE WHEN role = 'بازدیدکننده' THEN presence_key ELSE username END AS visitor_key
+                    FROM active_users
+                    WHERE last_seen >= ?
+                    GROUP BY CASE WHEN role = 'بازدیدکننده' THEN presence_key ELSE username END
+                )
+            """, (now_ts - ONLINE_WINDOW_SECONDS,)).fetchone()[0]
+    except sqlite3.Error:
+        online_count = 0
 
     payload = {
         "daily": len(_DAILY_VISITORS.get(day_key, set())),
-        "online": max(1, len(_VISITOR_SESSIONS))
+        "online": int(online_count or 0)
     }
     return Response(json.dumps(payload, ensure_ascii=False), mimetype="application/json",
                     headers={"Cache-Control": "no-store, no-cache, must-revalidate, max-age=0"})
@@ -7118,9 +7141,9 @@ ARIO_AUTH_PREMIUM_CSS = r"""
 .auth-card .tab{border-radius:11px;transition:all .2s ease}
 .auth-card .tab.active{box-shadow:0 7px 18px rgba(0,0,0,.18)}
 .auth-card .field-label{display:block;margin:14px 2px 7px;color:#d9e4f4;font-size:.82rem;font-weight:750}
-.auth-card .input-shell{min-height:52px;border:1px solid rgba(169,195,232,.18);border-radius:14px;background:rgba(3,13,27,.45);transition:border-color .2s,box-shadow .2s,transform .2s}
+.auth-card .input-shell{min-height:52px;border:1px solid rgba(218,226,237,.95);border-radius:14px;background:rgba(255,255,255,.96)!important;transition:border-color .2s,box-shadow .2s,transform .2s}
 .auth-card .input-shell:focus-within{border-color:rgba(119,190,224,.78);box-shadow:0 0 0 4px rgba(87,166,211,.12);transform:translateY(-1px)}
-.auth-card .input-shell input{color:#f5f8ff}
+.auth-card .input-shell>i{color:#475569!important}.auth-card .input-shell input{background:transparent!important;color:#111827!important;-webkit-text-fill-color:#111827!important;caret-color:#111827!important}.auth-card .input-shell input::placeholder{color:#526174!important;opacity:1!important}.auth-card .input-shell input:-webkit-autofill{-webkit-text-fill-color:#111827!important}
 .auth-card .input-shell input::placeholder{color:#7489a6}
 .auth-card .submit-btn{width:100%;min-height:54px;margin-top:20px;border-radius:14px!important;background:linear-gradient(110deg,#e9d7b5,#c5a779)!important;color:#172943!important;font-weight:900;box-shadow:0 12px 28px rgba(191,158,105,.18);display:flex;align-items:center;justify-content:center;gap:12px}
 .ario-auth-links{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:15px 2px 5px;flex-wrap:wrap}
@@ -15371,8 +15394,3142 @@ def _ario_v31_final_polish_response(response):
         pass
     return response
 
+
+
+# ---------------------------------------------------------------------------
+# ARIO V32 — verified final interface repair and interaction layer
+# ---------------------------------------------------------------------------
+# This layer deliberately supersedes the earlier V31 floating-control logic.
+# It removes the unwanted focus control from the DOM (not merely hides it),
+# keeps only the useful shortcuts and back-to-top controls, and hides empty
+# decorative capsules only when they are demonstrably non-semantic.
+# ---------------------------------------------------------------------------
+
+ARIO_V32_FINAL_CSS = r"""
+<style id="ario-v32-final-interface">
+:root {
+  --ario-v32-accent: var(--primary, #4388f5);
+  --ario-v32-accent-soft: color-mix(in srgb, var(--ario-v32-accent) 13%, transparent);
+  --ario-v32-glass: color-mix(in srgb, var(--card-bg, #fff) 84%, transparent);
+  --ario-v32-line: color-mix(in srgb, var(--text-color, #172033) 13%, transparent);
+  --ario-v32-shadow: 0 18px 48px rgba(18, 36, 68, .12);
+  --ario-v32-radius: 22px;
+}
+html { scroll-behavior: smooth; }
+body { text-rendering: optimizeLegibility; -webkit-font-smoothing: antialiased; }
+body :where(button, a, input, textarea, select) { -webkit-tap-highlight-color: transparent; }
+body :where(button, a, input, textarea, select):focus-visible {
+  outline: 2px solid var(--ario-v32-accent) !important;
+  outline-offset: 3px !important;
+}
+body :where(.card, .glass-card, .feature-card, .stat-card, .news-card,
+             .service-card, .dashboard-card, .class-card, .tool-card) {
+  transition: border-color .22s ease, box-shadow .22s ease,
+              background-color .22s ease, transform .22s ease;
+}
+@media (hover:hover) and (pointer:fine) {
+  body :where(.card, .glass-card, .feature-card, .stat-card, .news-card,
+               .service-card, .dashboard-card, .class-card, .tool-card):hover {
+    border-color: color-mix(in srgb, var(--ario-v32-accent) 35%, transparent);
+    box-shadow: var(--ario-v32-shadow);
+  }
+}
+body :where(img, video) { max-width: 100%; }
+body :where(p, li, label, .description, .subtitle) {
+  overflow-wrap: anywhere;
+}
+body :where(h1, h2, h3, h4) {
+  text-wrap: pretty;
+}
+body :where(.section-title, .page-title, .hero-title) {
+  letter-spacing: -.025em;
+}
+body :where(input, textarea, select) {
+  min-width: 0;
+  max-width: 100%;
+}
+body textarea { resize: vertical; }
+body :where(.btn, button, [role="button"]) {
+  touch-action: manipulation;
+}
+body :where(.skeleton, .shimmer) {
+  background-size: 220% 100%;
+  animation: arioV32Shimmer 1.55s linear infinite;
+}
+@keyframes arioV32Shimmer {
+  from { background-position: 100% 0; }
+  to { background-position: -120% 0; }
+}
+@keyframes arioV32Reveal {
+  from { opacity: 0; transform: translate3d(0, 13px, 0); }
+  to { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+body.ario-v32-motion-ready [data-ario-v32-reveal="visible"] {
+  animation: arioV32Reveal .48s cubic-bezier(.2,.7,.2,1) both;
+}
+body :where(.news-grid, .features-grid, .services-grid, .stats-grid) {
+  min-width: 0;
+}
+body :where(.news-grid > *, .features-grid > *, .services-grid > *, .stats-grid > *) {
+  min-width: 0;
+}
+body :where(.table-wrap, .table-responsive, .overflow-x-auto) {
+  max-width: 100%;
+  overflow-x: auto;
+  overscroll-behavior-inline: contain;
+}
+body :where(.modal, .dialog, [role="dialog"]) {
+  max-width: min(94vw, 760px);
+}
+body :where(.toast, .notification, .alert) {
+  overflow-wrap: anywhere;
+}
+body :where(.empty-state, .no-data, .empty-message) {
+  text-align: center;
+}
+body :where(.badge, .chip, .tag, .status-pill) {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+body :where(.hero, .hero-section, .welcome-section) {
+  isolation: isolate;
+}
+body :where(.hero, .hero-section, .welcome-section) > * {
+  min-width: 0;
+}
+body :where(.hero img, .hero-section img, .welcome-section img) {
+  object-fit: contain;
+}
+body :where(.nav-link, .menu-link, .sidebar-link) {
+  transition: color .18s ease, background-color .18s ease;
+}
+body :where(.nav-link, .menu-link, .sidebar-link):focus-visible {
+  border-radius: 12px;
+}
+body :where(.progress-track, .progress-bar) {
+  overflow: hidden;
+}
+body :where(.progress-fill, .progress-value) {
+  transition: width .35s ease;
+}
+body :where(.avatar, .profile-avatar) {
+  flex: 0 0 auto;
+}
+body :where(.form-row, .input-row, .toolbar, .action-row) {
+  min-width: 0;
+}
+body :where(.form-row > *, .input-row > *, .toolbar > *, .action-row > *) {
+  min-width: 0;
+}
+body :where(.section, .page-section, main > section) {
+  scroll-margin-top: 92px;
+}
+body :where(.section-heading, .section-header) {
+  gap: clamp(8px, 1.5vw, 18px);
+}
+body :where(.section-heading > *, .section-header > *) {
+  min-width: 0;
+}
+body :where(.hero-actions, .header-actions, .page-actions) {
+  flex-wrap: wrap;
+}
+body :where(.hero-actions button, .header-actions button, .page-actions button) {
+  max-width: 100%;
+}
+body :where(.card p:last-child, .panel p:last-child) {
+  margin-bottom: 0;
+}
+body :where(.card h1:first-child, .card h2:first-child,
+             .card h3:first-child, .panel h1:first-child,
+             .panel h2:first-child, .panel h3:first-child) {
+  margin-top: 0;
+}
+body :where(.loading, [aria-busy="true"]) {
+  cursor: progress;
+}
+body :where(button[disabled], [aria-disabled="true"]) {
+  cursor: not-allowed;
+}
+body :where(.tooltip, [role="tooltip"]) {
+  z-index: 10050;
+}
+body :where(.dropdown, .menu-popover, .popover) {
+  z-index: 10040;
+}
+body :where(.modal-backdrop, .overlay-backdrop) {
+  z-index: 10060;
+}
+body :where(.modal, .dialog, [role="dialog"]) {
+  z-index: 10070;
+}
+body :where(.site-header, header, .navbar) {
+  -webkit-backdrop-filter: saturate(150%) blur(18px);
+  backdrop-filter: saturate(150%) blur(18px);
+}
+body :where(.site-header, header, .navbar) :where(a, button) {
+  text-decoration-thickness: .08em;
+  text-underline-offset: .2em;
+}
+body :where(.footer, footer) {
+  overflow-wrap: anywhere;
+}
+body :where(.footer a, footer a) {
+  text-underline-offset: .22em;
+}
+body :where(.page-container, .container, main) {
+  min-width: 0;
+}
+body :where(.page-container, .container) > * {
+  min-width: 0;
+}
+body :where(.image-card, .media-card) img {
+  display: block;
+}
+body :where(.image-card, .media-card) {
+  overflow: clip;
+}
+body :where(.icon-button, .round-button) {
+  flex: 0 0 auto;
+}
+body :where(.icon-button svg, .round-button svg) {
+  pointer-events: none;
+}
+body :where(.search-results, .command-results) {
+  overscroll-behavior: contain;
+}
+body :where(.search-results > *, .command-results > *) {
+  min-width: 0;
+}
+body :where(.announcement, .notice, .callout) {
+  overflow-wrap: anywhere;
+}
+body :where(.announcement a, .notice a, .callout a) {
+  text-underline-offset: .2em;
+}
+body :where(.mobile-only, .desktop-only) {
+  min-width: 0;
+}
+body :where(.divider, hr) {
+  border-color: var(--ario-v32-line);
+}
+body :where(.card, .panel, .glass-card) {
+  background-clip: padding-box;
+}
+body :where(.card, .panel, .glass-card) :where(svg, canvas) {
+  max-width: 100%;
+}
+body :where(.tabs, .tab-list) {
+  min-width: 0;
+  max-width: 100%;
+}
+body :where(.tabs, .tab-list) button {
+  flex: 0 0 auto;
+}
+body :where(.tab-content, .tab-panel) {
+  min-width: 0;
+}
+body :where(.pagination, .pagination-list) {
+  flex-wrap: wrap;
+}
+body :where(.pagination button, .pagination a) {
+  min-width: 36px;
+}
+body :where(.breadcrumb, .breadcrumbs) {
+  flex-wrap: wrap;
+  overflow-wrap: anywhere;
+}
+body :where(.profile-header, .user-header) {
+  min-width: 0;
+}
+body :where(.profile-header > *, .user-header > *) {
+  min-width: 0;
+}
+body :where(.dashboard, .dashboard-layout) {
+  min-width: 0;
+}
+body :where(.dashboard-grid, .dashboard-layout) > * {
+  min-width: 0;
+}
+body :where(.chart-container, .chart-wrap) {
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+}
+body :where(.chart-container canvas, .chart-wrap canvas) {
+  max-width: 100%;
+}
+body :where(.calendar, .calendar-grid) {
+  min-width: 0;
+}
+body :where(.calendar button, .calendar-grid button) {
+  min-width: 0;
+}
+body :where(.lesson-list, .lesson-grid) {
+  min-width: 0;
+}
+body :where(.lesson-list > *, .lesson-grid > *) {
+  min-width: 0;
+}
+body :where(.matrix, .matrix-tool, .calculator) {
+  min-width: 0;
+  max-width: 100%;
+}
+body :where(.matrix button, .matrix-tool button, .calculator button) {
+  touch-action: manipulation;
+}
+body :where(.ai-chat, .chat-layout, .chat-container) {
+  min-width: 0;
+}
+body :where(.ai-chat textarea, .chat-layout textarea, .chat-container textarea) {
+  resize: none;
+}
+body :where(.ai-chat .message, .chat-layout .message, .chat-container .message) {
+  overflow-wrap: anywhere;
+}
+body :where(.ai-chat .messages, .chat-layout .messages, .chat-container .messages) {
+  overscroll-behavior: contain;
+}
+body :where(.login-card, .auth-card, .register-card) {
+  min-width: 0;
+}
+body :where(.login-card input, .auth-card input, .register-card input) {
+  width: 100%;
+}
+body :where(.school-card, .classroom-card, .teacher-card) {
+  min-width: 0;
+}
+body :where(.school-card p, .classroom-card p, .teacher-card p) {
+  overflow-wrap: anywhere;
+}
+body :where(.floating-widget, .floating-badge, .decorative-pill) {
+  pointer-events: none;
+}
+body [data-ario-v32-empty-decoration="true"] {
+  display: none !important;
+  visibility: hidden !important;
+  opacity: 0 !important;
+  pointer-events: none !important;
+}
+body [data-ario-v32-empty-pseudo="true"]::before,
+body [data-ario-v32-empty-pseudo="true"]::after {
+  content: none !important;
+  display: none !important;
+}
+body #ario8-focus-toggle,
+body [data-ario-control="focus"] {
+  display: none !important;
+}
+body #ario8-float {
+  position: fixed !important;
+  left: max(12px, env(safe-area-inset-left)) !important;
+  bottom: max(12px, env(safe-area-inset-bottom)) !important;
+  z-index: 10020 !important;
+  display: flex !important;
+  flex-direction: column !important;
+  align-items: flex-start !important;
+  justify-content: flex-end !important;
+  gap: 9px !important;
+  width: max-content !important;
+  max-width: calc(100vw - 24px) !important;
+  height: auto !important;
+  padding: 0 !important;
+  margin: 0 !important;
+  border: 0 !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  pointer-events: none !important;
+}
+body #ario8-float > * {
+  position: relative !important;
+  inset: auto !important;
+  transform: none !important;
+  margin: 0 !important;
+  pointer-events: auto !important;
+}
+body #ario8-float-toggle,
+body #ario-v20-backtop {
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  min-height: 42px !important;
+  max-width: calc(100vw - 24px) !important;
+  border-radius: 14px !important;
+  box-shadow: 0 8px 24px rgba(14, 32, 62, .16) !important;
+}
+body #ario8-float-panel {
+  position: absolute !important;
+  left: 0 !important;
+  right: auto !important;
+  bottom: calc(100% + 10px) !important;
+  top: auto !important;
+  z-index: 6 !important;
+  max-width: calc(100vw - 24px) !important;
+  max-height: min(55vh, 420px) !important;
+  overflow: auto !important;
+}
+body #ario8-float-panel:not(.open) {
+  display: none !important;
+  visibility: hidden !important;
+  opacity: 0 !important;
+  pointer-events: none !important;
+}
+body #ario8-float-panel.open {
+  display: grid !important;
+  visibility: visible !important;
+  opacity: 1 !important;
+  pointer-events: auto !important;
+}
+body #ario8-float-toggle::before,
+body #ario8-float-toggle::after,
+body #ario-v20-backtop::before,
+body #ario-v20-backtop::after {
+  content: none !important;
+  display: none !important;
+}
+@media (max-width: 900px) {
+  body :where(.container, .page-container) {
+    width: min(100% - 28px, 100%);
+  }
+  body :where(.hero, .hero-section) {
+    gap: clamp(16px, 3vw, 28px);
+  }
+  body :where(.hero-title, .page-title) {
+    font-size: clamp(1.7rem, 6vw, 3.2rem);
+  }
+}
+@media (max-width: 650px) {
+  body :where(.section, .page-section, main > section) {
+    scroll-margin-top: 72px;
+  }
+  body :where(.card, .glass-card, .feature-card, .news-card) {
+    border-radius: 18px;
+  }
+  body :where(.hero-actions, .header-actions, .page-actions) {
+    gap: 9px;
+  }
+  body :where(.hero-actions > *, .header-actions > *, .page-actions > *) {
+    max-width: 100%;
+  }
+  body #ario8-float {
+    left: max(8px, env(safe-area-inset-left)) !important;
+    bottom: max(8px, env(safe-area-inset-bottom)) !important;
+    gap: 7px !important;
+  }
+  body #ario8-float-toggle,
+  body #ario-v20-backtop {
+    min-height: 38px !important;
+    font-size: 11px !important;
+  }
+  body #ario8-float-panel {
+    max-height: min(48vh, 340px) !important;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+  body *, body *::before, body *::after {
+    animation-duration: .01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: .01ms !important;
+  }
+}
+@media (prefers-contrast: more) {
+  body :where(button, a, input, textarea, select) {
+    outline-offset: 4px;
+  }
+  body :where(.card, .panel, .glass-card) {
+    border-color: currentColor;
+  }
+}
+</style>
+"""
+
+ARIO_V32_FINAL_JS = r"""
+<script id="ario-v32-final-interface-runtime">
+(()=>{'use strict';
+const DOC=document;
+const WIN=window;
+const ROOT=DOC.documentElement;
+const BODY=DOC.body;
+if(!BODY||ROOT.dataset.arioV32Booted)return;
+ROOT.dataset.arioV32Booted='1';
+
+const byId=id=>DOC.getElementById(id);
+const all=(selector,root=DOC)=>Array.from(root.querySelectorAll(selector));
+const visibleRect=el=>{
+ try{
+  const r=el.getBoundingClientRect();
+  return r.width>0&&r.height>0&&r.bottom>0&&r.right>0&&r.top<WIN.innerHeight&&r.left<WIN.innerWidth;
+ }catch(_){return false}
+};
+const normalizedText=el=>(el.textContent||'').replace(/\s+/g,'').trim();
+const isInteractive=el=>el.matches(
+ 'a,button,input,textarea,select,option,summary,svg,img,canvas,video,audio,iframe,'+
+ '[role],[tabindex],[contenteditable="true"],[data-keep-decoration]'
+);
+const cssNumber=(value)=>Number.parseFloat(value)||0;
+
+function removeFocusControl(){
+ const targets=[
+  ...all('#ario8-focus-toggle'),
+  ...all('[data-ario-control="focus"]')
+ ];
+ for(const node of targets){
+  const parent=node.parentElement;
+  node.remove();
+  if(parent&&parent!==BODY&&parent.children.length===0&&
+     !parent.hasAttribute('data-keep-container'))parent.remove();
+ }
+ for(const node of all('[id="ario8-focus-toggle"]'))node.remove();
+}
+
+function normalizeFloatingDock(){
+ const dock=byId('ario8-float');
+ if(!dock)return;
+ removeFocusControl();
+ const uniqueIds=['ario8-float-toggle','ario-v20-backtop','ario8-float-panel'];
+ for(const id of uniqueIds){
+  const nodes=all('[id="'+id+'"]');
+  nodes.slice(1).forEach(node=>node.remove());
+ }
+ const shortcuts=byId('ario8-float-toggle');
+ const backtop=byId('ario-v20-backtop');
+ const panel=byId('ario8-float-panel');
+ for(const node of [backtop,shortcuts,panel]){
+  if(node&&node.parentElement!==dock)dock.appendChild(node);
+ }
+ if(backtop){
+  backtop.setAttribute('aria-label','بازگشت به بالای صفحه');
+  backtop.setAttribute('title','بازگشت به بالای صفحه');
+  backtop.type=backtop.tagName==='BUTTON'?'button':backtop.type;
+ }
+ if(shortcuts){
+  shortcuts.setAttribute('aria-label','باز کردن میانبرهای آریو');
+  shortcuts.setAttribute('aria-expanded',panel?.classList.contains('open')?'true':'false');
+ }
+ if(panel){
+  panel.setAttribute('aria-label','میانبرهای بخش‌های آریو');
+  if(shortcuts&&!panel.id)panel.id='ario8-float-panel';
+  if(shortcuts)shortcuts.setAttribute('aria-controls','ario8-float-panel');
+ }
+}
+
+function looksLikeEmptyDecoration(el){
+ if(!el||isInteractive(el)||el.hasAttribute('aria-label')||
+    el.hasAttribute('aria-labelledby')||el.hasAttribute('role'))return false;
+ if(normalizedText(el))return false;
+ const style=WIN.getComputedStyle(el);
+ const rect=el.getBoundingClientRect();
+ if(rect.width<28||rect.height<14||rect.width>320||rect.height>220)return false;
+ if(!['absolute','fixed'].includes(style.position))return false;
+ if(style.display==='none'||style.visibility==='hidden'||cssNumber(style.opacity)===0)return false;
+ const radius=cssNumber(style.borderTopLeftRadius);
+ const capsule=radius>=Math.min(rect.width,rect.height)*.32;
+ const hasBorder=cssNumber(style.borderTopWidth)>0&&style.borderTopColor!=='transparent';
+ const hasShadow=style.boxShadow!=='none';
+ const hasFill=style.backgroundColor!=='transparent'||
+               (style.backgroundImage!=='none'&&style.backgroundImage.includes('gradient'));
+ return capsule&&(hasBorder||hasShadow||hasFill);
+}
+
+function cleanEmptyDecorations(){
+ const main=DOC.querySelector('main')||DOC.body;
+ if(!main)return;
+ for(const el of all('*',main)){
+  if(el.dataset.arioV32DecorationChecked)return;
+  el.dataset.arioV32DecorationChecked='1';
+  if(looksLikeEmptyDecoration(el)){
+   el.dataset.arioV32EmptyDecoration='true';
+   continue;
+  }
+  for(const pseudo of ['::before','::after']){
+   let style;
+   try{style=WIN.getComputedStyle(el,pseudo)}catch(_){continue}
+   if(!style||style.content==='none'||style.content==='normal'||style.content==='""')continue;
+   const width=cssNumber(style.width),height=cssNumber(style.height);
+   const radius=cssNumber(style.borderTopLeftRadius);
+   const position=style.position;
+   const hasPaint=(cssNumber(style.borderTopWidth)>0&&style.borderTopColor!=='transparent')||
+                  style.boxShadow!=='none'||
+                  style.backgroundColor!=='transparent'||
+                  style.backgroundImage!=='none';
+   if(['absolute','fixed'].includes(position)&&width>=28&&height>=14&&
+      width<=320&&height<=220&&radius>=Math.min(width,height)*.32&&hasPaint){
+    el.dataset.arioV32EmptyPseudo='true';
+    break;
+   }
+  }
+ }
+}
+
+function addScrollProgress(){
+ if(byId('ario-v32-scroll-progress'))return;
+ const bar=DOC.createElement('div');
+ bar.id='ario-v32-scroll-progress';
+ bar.setAttribute('aria-hidden','true');
+ Object.assign(bar.style,{
+  position:'fixed',inset:'0 0 auto 0',height:'3px',width:'100%',
+  zIndex:'10080',pointerEvents:'none',transformOrigin:'left center',
+  transform:'scaleX(0)',background:'linear-gradient(90deg,var(--primary,#4388f5),#8b5cf6)',
+  opacity:'.82'
+ });
+ BODY.appendChild(bar);
+ let pending=false;
+ const update=()=>{
+  const max=ROOT.scrollHeight-WIN.innerHeight;
+  const ratio=max>0?Math.min(1,Math.max(0,WIN.scrollY/max)):0;
+  bar.style.transform='scaleX('+ratio+')';
+  pending=false;
+ };
+ const schedule=()=>{if(!pending){pending=true;WIN.requestAnimationFrame(update)}};
+ WIN.addEventListener('scroll',schedule,{passive:true});
+ WIN.addEventListener('resize',schedule,{passive:true});
+ update();
+}
+
+function enableReveal(){
+ if(WIN.matchMedia('(prefers-reduced-motion: reduce)').matches)return;
+ const candidates=all('main section,main .feature-card,main .news-card,main .stat-card,main .service-card');
+ if(!('IntersectionObserver'in WIN))return;
+ const observer=new IntersectionObserver(entries=>{
+  for(const entry of entries){
+   if(entry.isIntersecting){
+    entry.target.dataset.arioV32Reveal='visible';
+    observer.unobserve(entry.target);
+   }
+  }
+ },{threshold:.08,rootMargin:'0px 0px -24px 0px'});
+ candidates.forEach(el=>{
+  if(el.dataset.arioV32Reveal)return;
+  el.dataset.arioV32Reveal='pending';
+  observer.observe(el);
+ });
+ BODY.classList.add('ario-v32-motion-ready');
+}
+
+function repairTextOverflow(){
+ for(const el of all('h1,h2,h3,h4,p,label,a,button,small,strong,span')){
+  if(el.dataset.arioV32TextChecked)continue;
+  el.dataset.arioV32TextChecked='1';
+  if(isInteractive(el)&&el.children.length>0)continue;
+  el.style.setProperty('overflow-wrap','anywhere');
+  el.style.setProperty('min-width','0');
+ }
+}
+
+function wireBackToTop(){
+ const button=byId('ario-v20-backtop');
+ if(!button||button.dataset.arioV32Bound)return;
+ button.dataset.arioV32Bound='1';
+ button.addEventListener('click',event=>{
+  if(button.tagName==='A'&&button.getAttribute('href')&&button.getAttribute('href')!=='#')return;
+  event.preventDefault();
+  WIN.scrollTo({top:0,behavior:WIN.matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth'});
+ });
+}
+
+function wireShortcuts(){
+ const button=byId('ario8-float-toggle');
+ const panel=byId('ario8-float-panel');
+ if(!button||!panel||button.dataset.arioV32Bound)return;
+ button.dataset.arioV32Bound='1';
+ const setOpen=open=>{
+  panel.classList.toggle('open',open);
+  button.setAttribute('aria-expanded',open?'true':'false');
+ };
+ button.addEventListener('click',event=>{
+  event.preventDefault();
+  setOpen(!panel.classList.contains('open'));
+ });
+ DOC.addEventListener('keydown',event=>{
+  if(event.key==='Escape'&&panel.classList.contains('open')){
+   setOpen(false);button.focus();
+  }
+ });
+ DOC.addEventListener('click',event=>{
+  if(!panel.classList.contains('open'))return;
+  if(panel.contains(event.target)||button.contains(event.target))return;
+  setOpen(false);
+ });
+}
+
+function ensureImageAlt(){
+ for(const img of all('img')){
+  if(img.hasAttribute('alt'))continue;
+  const label=img.getAttribute('title')||img.closest('a,button')?.getAttribute('aria-label')||'تصویر';
+  img.setAttribute('alt',label);
+ }
+}
+
+function improveExternalLinks(){
+ for(const link of all('a[target="_blank"]')){
+  const rel=new Set((link.rel||'').split(/\s+/).filter(Boolean));
+  rel.add('noopener');rel.add('noreferrer');
+  link.rel=Array.from(rel).join(' ');
+ }
+}
+
+function preventDuplicateIds(){
+ const seen=new Set();
+ for(const el of all('[id]')){
+  if(!el.id)continue;
+  if(!seen.has(el.id)){seen.add(el.id);continue}
+  if(['ario8-float-toggle','ario-v20-backtop','ario8-float-panel',
+      'ario8-focus-toggle'].includes(el.id))el.remove();
+ }
+}
+
+function installResponsiveObserver(){
+ let frame=0;
+ const refresh=()=>{
+  if(frame)return;
+  frame=WIN.requestAnimationFrame(()=>{
+   frame=0;
+   normalizeFloatingDock();
+   cleanEmptyDecorations();
+   repairTextOverflow();
+  });
+ };
+ if('ResizeObserver'in WIN){
+  const ro=new ResizeObserver(refresh);
+  ro.observe(ROOT);
+ }
+ WIN.addEventListener('resize',refresh,{passive:true});
+ WIN.addEventListener('orientationchange',refresh,{passive:true});
+}
+
+function boot(){
+ preventDuplicateIds();
+ normalizeFloatingDock();
+ cleanEmptyDecorations();
+ addScrollProgress();
+ enableReveal();
+ repairTextOverflow();
+ wireBackToTop();
+ wireShortcuts();
+ ensureImageAlt();
+ improveExternalLinks();
+ installResponsiveObserver();
+}
+if(DOC.readyState==='loading')DOC.addEventListener('DOMContentLoaded',boot,{once:true});
+else boot();
+})();
+</script>
+"""
+
+# ---------------------------------------------------------------------------
+# ARIO V33 — additive visual experience layer
+# This layer enhances existing page structures only. It does not replace
+# templates, edit school data, change routes, or alter existing interactions.
+# ---------------------------------------------------------------------------
+ARIO_V33_VISUAL_CSS = r"""
+<style id="ario-v33-visual-experience">
+:root{
+ --ario-v33-blue:#76a7ff;--ario-v33-mint:#83e8d1;--ario-v33-violet:#b3a1ff;
+ --ario-v33-gold:#e3c995;--ario-v33-glass:rgba(18,31,51,.58);
+ --ario-v33-border:rgba(166,196,235,.19);
+ --ario-v33-ease:cubic-bezier(.2,.75,.25,1);
+}
+html{scrollbar-gutter:stable}
+body:has(header .logo-text){isolation:isolate}
+body:has(header .logo-text)::before{
+ content:"";position:fixed;inset:-18%;z-index:-2;pointer-events:none;
+ background:
+  radial-gradient(ellipse at 12% 14%,rgba(91,139,255,.105),transparent 34%),
+  radial-gradient(ellipse at 86% 30%,rgba(78,220,190,.075),transparent 32%),
+  radial-gradient(ellipse at 55% 95%,rgba(157,121,255,.055),transparent 38%),
+  radial-gradient(rgba(188,211,246,.16) .65px,transparent .9px);
+ background-size:auto,auto,auto,44px 44px;
+ animation:arioV33Ambient 28s ease-in-out infinite alternate;
+}
+@keyframes arioV33Ambient{0%{transform:translate3d(-1%,0,0) scale(1)}100%{transform:translate3d(1.4%,-1.2%,0) scale(1.045)}}
+body[data-theme="light"]:has(header .logo-text)::before{opacity:.42;filter:saturate(.72)}
+body:has(header .logo-text) header{
+ background:color-mix(in srgb,var(--card-bg,#0d1b2d) 78%,transparent)!important;
+ border-color:var(--ario-v33-border)!important;
+ -webkit-backdrop-filter:blur(24px) saturate(165%)!important;
+ backdrop-filter:blur(24px) saturate(165%)!important;
+ box-shadow:0 14px 42px rgba(0,0,0,.13),inset 0 1px rgba(255,255,255,.055)!important;
+}
+body:has(header .logo-text) header nav a{position:relative;isolation:isolate;transition:color .24s var(--ario-v33-ease),background .24s,border-color .24s,transform .24s var(--ario-v33-ease)!important}
+body:has(header .logo-text) header nav a:hover{transform:translateY(-2px)}
+body:has(header .logo-text) header nav a::after{content:"";position:absolute;inset:auto 16% 3px;height:2px;border-radius:9px;background:linear-gradient(90deg,var(--ario-v33-blue),var(--ario-v33-mint));transform:scaleX(0);transform-origin:center;transition:transform .28s var(--ario-v33-ease);opacity:.9}
+body:has(header .logo-text) header nav a:hover::after,body:has(header .logo-text) header nav a.active::after{transform:scaleX(1)}
+body:has(header .logo-text) :is(button,.btn,a.button,[role="button"]){transition:transform .24s var(--ario-v33-ease),box-shadow .24s,border-color .24s,filter .24s!important}
+@media(hover:hover) and (pointer:fine){
+ body:has(header .logo-text) :is(button,.btn,a.button,[role="button"]):not(:disabled):hover{filter:brightness(1.055);box-shadow:0 10px 28px rgba(75,145,220,.18)}
+ body:has(header .logo-text) :is(button,.btn,a.button,[role="button"]):not(:disabled):active{transform:translateY(1px) scale(.985)}
+}
+body:has(header .logo-text) :is(.editorial-card,.ario-home-news-card,.feature-card,.info-card,.stat-card,.news-card,.book-card,.activity-card,.teacher-card,.student-card,.contact-card,.library-card,.management-card,.ario-school-card,.ario-school-kpi,.ario8-card,.mx-tool-card,.tile,.glass-card,.content-card,.dashboard-card,.panel-card){
+ position:relative;isolation:isolate;overflow:hidden;
+ border-color:var(--ario-v33-border)!important;
+ box-shadow:0 14px 38px rgba(0,0,0,.12),inset 0 1px rgba(255,255,255,.035);
+ transition:box-shadow .32s var(--ario-v33-ease),border-color .32s,background-color .32s!important;
+}
+body:has(header .logo-text) :is(.editorial-card,.ario-home-news-card,.feature-card,.info-card,.stat-card,.news-card,.book-card,.activity-card,.teacher-card,.student-card,.contact-card,.library-card,.management-card,.ario-school-card,.ario-school-kpi,.ario8-card,.mx-tool-card,.tile,.glass-card,.content-card,.dashboard-card,.panel-card)::before{
+ content:"";position:absolute;inset:0;z-index:-1;pointer-events:none;opacity:0;
+ background:radial-gradient(360px circle at var(--ario-v33-x,50%) var(--ario-v33-y,50%),rgba(130,177,255,.13),transparent 68%);
+ transition:opacity .28s ease;
+}
+@media(hover:hover) and (pointer:fine){
+ body:has(header .logo-text) :is(.editorial-card,.ario-home-news-card,.feature-card,.info-card,.stat-card,.news-card,.book-card,.activity-card,.teacher-card,.student-card,.contact-card,.library-card,.management-card,.ario-school-card,.ario-school-kpi,.ario8-card,.mx-tool-card,.tile,.glass-card,.content-card,.dashboard-card,.panel-card):hover{border-color:rgba(130,184,255,.42)!important;box-shadow:0 22px 54px rgba(0,0,0,.19),0 0 0 1px rgba(130,184,255,.07),inset 0 1px rgba(255,255,255,.07)}
+ body:has(header .logo-text) :is(.editorial-card,.ario-home-news-card,.feature-card,.info-card,.stat-card,.news-card,.book-card,.activity-card,.teacher-card,.student-card,.contact-card,.library-card,.management-card,.ario-school-card,.ario-school-kpi,.ario8-card,.mx-tool-card,.tile,.glass-card,.content-card,.dashboard-card,.panel-card):hover::before{opacity:1}
+}
+body:has(header .logo-text) .signature-hero{isolation:isolate}
+body:has(header .logo-text) .signature-hero::after{content:"";position:absolute;inset:0;z-index:2;pointer-events:none;background:linear-gradient(110deg,rgba(5,12,23,.18),transparent 55%),radial-gradient(ellipse at 78% 50%,rgba(113,160,255,.12),transparent 40%);mix-blend-mode:screen;opacity:.8}
+body:has(header .logo-text) :is(.ario-hero-orbit,.hero-orbit,.hero-art,.hero-orb,.hero-glow,.decorative-orb){will-change:transform;transform:translate3d(0,var(--ario-v33-parallax,0px),0)}
+body:has(header .logo-text) .signature-hero .hero-photo{filter:saturate(1.08) contrast(1.035);transform:scale(1.035);transition:filter .8s ease}
+body:has(header .logo-text) .signature-hero:hover .hero-photo{filter:saturate(1.16) contrast(1.06)}
+body:has(header .logo-text) :is(.logo-box,.brand-mark,.ario-orbit-core,.orb){filter:drop-shadow(0 10px 26px rgba(91,151,255,.17))}
+body:has(header .logo-text) .logo-box::after,body:has(header .logo-text) .brand-mark::after{animation-duration:5.8s}
+/* Section entrances are progressive-enhancement only; content stays visible without JS. */
+body.ario-v33-motion-ready [data-ario-v33-reveal]{opacity:0;transform:translate3d(0,22px,0) scale(.992);transition:opacity .72s var(--ario-v33-ease),transform .72s var(--ario-v33-ease);transition-delay:var(--ario-v33-delay,0ms)}
+body.ario-v33-motion-ready [data-ario-v33-reveal].ario-v33-in{opacity:1;transform:translate3d(0,0,0) scale(1)}
+body.ario-v33-motion-ready [data-ario-v33-enter]{animation:arioV33Enter .82s var(--ario-v33-ease) both;animation-delay:var(--ario-v33-delay,0ms)}
+@keyframes arioV33Enter{from{opacity:0;transform:translate3d(0,24px,0) scale(.985);filter:blur(7px)}to{opacity:1;transform:translate3d(0,0,0) scale(1);filter:blur(0)}}
+body:has(header .logo-text) :is(.editorial-card-image,.feature-band-image,.contact-image){background-position:center;background-size:cover;transition:transform .8s var(--ario-v33-ease),filter .8s}
+@media(hover:hover) and (pointer:fine){body:has(header .logo-text) :is(.editorial-card,.feature-card,.news-card,.ario-home-news-card):hover :is(.editorial-card-image,.feature-band-image,.contact-image){transform:scale(1.035);filter:saturate(1.08)}}
+/* Existing AI studio: animate its real orb, messages, typing indicator and composer. */
+body:has(.app .topbar) .orb{position:relative;isolation:isolate;overflow:visible;background-image:radial-gradient(circle at 24% 28%,rgba(190,203,255,.95) 0 1.5px,transparent 2.5px),radial-gradient(circle at 72% 24%,rgba(123,238,220,.9) 0 1.5px,transparent 2.5px),radial-gradient(circle at 68% 76%,rgba(181,157,255,.9) 0 1.5px,transparent 2.5px),radial-gradient(circle at 30% 72%,rgba(146,190,255,.85) 0 1.5px,transparent 2.5px)!important;animation:arioV33AIOOrb 5.4s ease-in-out infinite!important;box-shadow:0 12px 46px rgba(125,111,245,.32),0 0 0 9px rgba(130,119,220,.065),inset 0 1px 0 rgba(255,255,255,.35)!important}
+body:has(.app .topbar) .orb::after{content:"";position:absolute;inset:-15px;border:1px solid rgba(132,222,215,.24);border-radius:inherit;background:conic-gradient(from 20deg,transparent 0 22%,rgba(132,222,215,.23) 28%,transparent 36% 62%,rgba(167,145,255,.2) 72%,transparent 82%);mask:radial-gradient(farthest-side,transparent calc(100% - 2px),#000 calc(100% - 1px));animation:arioV33AIRing 5.2s ease-in-out infinite;pointer-events:none}
+@keyframes arioV33AIOOrb{0%,100%{transform:translateY(0) rotate(-2deg)}50%{transform:translateY(-8px) rotate(2deg)}}
+@keyframes arioV33AIRing{0%,100%{transform:scale(.94);opacity:.25}50%{transform:scale(1.13);opacity:.8}}
+body:has(.app .topbar) .typing{display:flex;align-items:center;gap:6px;min-width:52px;padding:13px 15px;border:1px solid rgba(157,177,220,.16);border-radius:16px;background:linear-gradient(135deg,rgba(91,103,171,.18),rgba(52,160,156,.1))}
+body:has(.app .topbar) .typing i{width:7px;height:7px;border-radius:50%;background:#a9b9ff;box-shadow:0 0 12px rgba(169,185,255,.6);animation:arioV33Typing 1.05s ease-in-out infinite}
+body:has(.app .topbar) .typing i:nth-child(2){animation-delay:.14s}body:has(.app .topbar) .typing i:nth-child(3){animation-delay:.28s}
+@keyframes arioV33Typing{0%,60%,100%{transform:translateY(0);opacity:.45}30%{transform:translateY(-6px);opacity:1}}
+body:has(.app .topbar) .message{animation:arioV33Message .38s var(--ario-v33-ease) both}
+@keyframes arioV33Message{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:translateY(0)}}
+body:has(.app .topbar) .composer:focus-within{border-color:rgba(155,148,255,.58)!important;box-shadow:0 16px 46px rgba(0,0,0,.3),0 0 0 4px rgba(155,148,255,.1),0 0 35px rgba(111,157,255,.08)!important}
+body:has(.app .topbar) .send-btn.busy{animation:arioV33SendPulse 1.15s ease-in-out infinite}
+@keyframes arioV33SendPulse{50%{box-shadow:0 0 0 7px rgba(139,130,245,.1),0 0 25px rgba(139,130,245,.28)}}
+body:has(.app .topbar) .ai-error-row .ai-retry{transition:transform .2s,background .2s,border-color .2s}
+body:has(.app .topbar) .ai-error-row .ai-retry:hover{transform:translateY(-2px);border-color:rgba(255,160,177,.4)}
+/* MATRIX gets its own indigo/cyan visual signature without touching calculator logic. */
+body.ario-v33-matrix{background-image:radial-gradient(ellipse at 8% 4%,rgba(91,108,255,.16),transparent 34%),radial-gradient(ellipse at 92% 45%,rgba(39,210,205,.11),transparent 36%),linear-gradient(180deg,#071322,#091a2b 65%,#071322)!important}
+body.ario-v33-matrix .wrap{position:relative;isolation:isolate}
+body.ario-v33-matrix .top{border:1px solid rgba(149,180,255,.22)!important;background:linear-gradient(120deg,rgba(20,39,69,.9),rgba(14,29,53,.78))!important;backdrop-filter:blur(22px) saturate(155%);box-shadow:0 18px 48px rgba(0,0,0,.2),inset 0 1px rgba(255,255,255,.07)!important}
+body.ario-v33-matrix .hero{position:relative;overflow:hidden;border:1px solid rgba(139,178,244,.2);background:radial-gradient(ellipse at 85% 10%,rgba(97,113,255,.19),transparent 38%),linear-gradient(140deg,rgba(19,42,73,.88),rgba(9,24,43,.92));box-shadow:0 22px 60px rgba(0,0,0,.2)}
+body.ario-v33-matrix .hero::after{content:"";position:absolute;inset:0;pointer-events:none;background-image:radial-gradient(rgba(172,200,255,.45) .7px,transparent .9px);background-size:27px 27px;opacity:.12;mask-image:linear-gradient(110deg,#000,transparent 78%);animation:arioV33MatrixGrid 35s linear infinite}
+@keyframes arioV33MatrixGrid{to{background-position:100px 80px}}
+body.ario-v33-matrix :is(.tile,.panel,.mx-tool-card){border:1px solid rgba(147,181,235,.19)!important;background:linear-gradient(145deg,rgba(21,42,70,.82),rgba(10,26,46,.92))!important;box-shadow:0 15px 40px rgba(0,0,0,.17),inset 0 1px rgba(255,255,255,.045)!important;backdrop-filter:blur(16px)}
+body.ario-v33-matrix .mx-tool-icon{display:grid;place-items:center;width:46px;height:46px;border-radius:15px;background:linear-gradient(145deg,rgba(113,142,255,.22),rgba(58,207,194,.13));border:1px solid rgba(151,180,255,.2);box-shadow:0 8px 24px rgba(84,123,220,.14)}
+body.ario-v33-matrix :is(.btn,.calcbtn){border:1px solid rgba(150,186,245,.2);box-shadow:0 8px 22px rgba(0,0,0,.16),inset 0 1px rgba(255,255,255,.1)}
+body.ario-v33-matrix .result{border-color:rgba(116,218,212,.2);background:linear-gradient(120deg,rgba(5,21,38,.7),rgba(21,39,66,.65))}
+body.ario-v33-matrix .calcbtn:focus-visible,body.ario-v33-matrix .btn:focus-visible{outline:2px solid #87dfe1;outline-offset:3px}
+/* Login, profile and administration surfaces share one refined material language. */
+body:has(.login-card,.auth-card,.register-card) :is(.login-card,.auth-card,.register-card){border:1px solid var(--ario-v33-border)!important;background:linear-gradient(145deg,rgba(255,255,255,.09),rgba(255,255,255,.035))!important;backdrop-filter:blur(24px) saturate(145%);box-shadow:0 28px 80px rgba(0,0,0,.2),inset 0 1px rgba(255,255,255,.12)!important}
+body:has(.auth-card) .topbar{border-color:rgba(166,196,235,.2)!important;background:rgba(255,255,255,.065)!important;box-shadow:0 18px 48px rgba(0,0,0,.18),inset 0 1px rgba(255,255,255,.08)!important}
+body:has(.auth-card) .visual-card,body:has(.auth-card) .feature{border-color:rgba(166,196,235,.2)!important;background:linear-gradient(140deg,rgba(255,255,255,.085),rgba(255,255,255,.025))!important;backdrop-filter:blur(18px)}
+body:has(.auth-card) .brand-mark{box-shadow:0 10px 30px rgba(85,228,210,.25),0 0 0 6px rgba(85,228,210,.055)!important}
+body:has(.login-card,.auth-card,.register-card) :is(input,select,textarea){transition:border-color .22s,box-shadow .22s,background .22s!important}
+body:has(.login-card,.auth-card,.register-card) :is(input,select,textarea):focus{border-color:rgba(125,174,255,.62)!important;box-shadow:0 0 0 4px rgba(125,174,255,.1)!important}
+body:has(header .logo-text) :is(.toast,.notification,.flash-message,.alert){backdrop-filter:blur(18px);box-shadow:0 18px 48px rgba(0,0,0,.2)}
+body:has(header .logo-text) :is(.skeleton,.shimmer,[aria-busy="true"]){background-image:linear-gradient(105deg,transparent 20%,rgba(150,190,230,.16) 45%,transparent 70%);background-size:220% 100%;animation:arioV33Shimmer 1.5s linear infinite}
+@keyframes arioV33Shimmer{to{background-position-x:-220%}}
+body:has(header .logo-text) :is(.stat-card strong,.home-stats strong,.ario-school-kpi strong,.stat-value){font-variant-numeric:tabular-nums;letter-spacing:-.035em}
+body:has(header .logo-text) :is(.fa,.fas,.far,.fab,.icon,svg){transition:filter .24s ease,transform .24s var(--ario-v33-ease)}
+@media(hover:hover) and (pointer:fine){body:has(header .logo-text) :is(a,button,.feature-card,.editorial-card):hover :is(.fa,.fas,.far,.fab,.icon){filter:drop-shadow(0 0 7px rgba(126,184,255,.34));transform:translateY(-1px)}}
+body:has(header .logo-text) :is(.chart-container,.chart-wrap,.chart-card) canvas{animation:arioV33ChartIn .8s var(--ario-v33-ease) both}
+@keyframes arioV33ChartIn{from{opacity:.45;transform:translateY(8px) scale(.99)}to{opacity:1;transform:none}}
+#ario-v33-cursor-glow{position:fixed;left:0;top:0;width:330px;height:330px;z-index:0;pointer-events:none;border-radius:50%;opacity:0;transform:translate3d(-50%,-50%,0);background:radial-gradient(circle,rgba(107,158,255,.075),rgba(101,221,202,.035) 38%,transparent 70%);transition:opacity .3s;will-change:transform}
+body.ario-v33-cursor-active #ario-v33-cursor-glow{opacity:1}
+body:has(header .logo-text) main{position:relative;z-index:1}
+body:has(header .logo-text) footer{position:relative;z-index:1}
+@media(max-width:760px){#ario-v33-cursor-glow{display:none!important}body:has(header .logo-text)::before{inset:-8%;animation-duration:38s}body:has(header .logo-text) header{backdrop-filter:blur(18px) saturate(145%)!important}}
+@media(max-width:650px){body.ario-v33-matrix .top{gap:12px;padding:13px!important}body.ario-v33-matrix .mx-tool-icon{width:40px;height:40px;border-radius:13px}body.ario-v33-matrix .mx-toolgrid{gap:12px!important}}
+@media(prefers-reduced-motion:reduce){
+ body:has(header .logo-text)::before,body:has(header .logo-text) .signature-hero .hero-photo,body:has(header .logo-text) .ario-hero-orbit,
+ body:has(.app .topbar) .orb,body:has(.app .topbar) .orb::after,body:has(.app .topbar) .typing i,
+ body.ario-v33-matrix .hero::after{animation:none!important}
+ body.ario-v33-motion-ready [data-ario-v33-reveal]{opacity:1!important;transform:none!important;transition:none!important}
+ #ario-v33-cursor-glow{display:none!important}
+}
+</style>
+"""
+
+ARIO_V33_VISUAL_JS = r"""
+<script id="ario-v33-visual-experience-runtime">
+(()=>{'use strict';
+const d=document,w=window,b=d.body,r=d.documentElement;
+if(!b||r.dataset.arioV33Ready)return;r.dataset.arioV33Ready='1';
+const reduce=w.matchMedia&&w.matchMedia('(prefers-reduced-motion: reduce)').matches;
+const fine=w.matchMedia&&w.matchMedia('(hover:hover) and (pointer:fine)').matches;
+const path=(w.location.pathname||'').toLowerCase();
+if(path==='/matrix'||path.startsWith('/matrix/'))b.classList.add('ario-v33-matrix');
+// One ambient pointer light on capable desktop devices; no custom cursor or hit-testing.
+if(fine&&!reduce&&!d.getElementById('ario-v33-cursor-glow')){
+ const glow=d.createElement('div');glow.id='ario-v33-cursor-glow';glow.setAttribute('aria-hidden','true');b.append(glow);
+ let raf=0,lastX=0,lastY=0;
+ w.addEventListener('pointermove',e=>{lastX=e.clientX;lastY=e.clientY;if(raf)return;raf=w.requestAnimationFrame(()=>{glow.style.transform=`translate3d(${lastX-165}px,${lastY-165}px,0)`;b.classList.add('ario-v33-cursor-active');raf=0})},{passive:true});
+ w.addEventListener('pointerleave',()=>b.classList.remove('ario-v33-cursor-active'),{passive:true});
+}
+// Scroll reveal only targets substantial existing content; no text or data is created.
+if(!reduce&&'IntersectionObserver'in w){
+ const selector='main>section,main>article,.page-section,.content-section,.editorial-card,.ario-home-news-card,.feature-card,.info-card,.stat-card,.news-card,.book-card,.activity-card,.teacher-card,.student-card,.contact-card,.library-card,.management-card,.ario-school-card,.ario-school-kpi,.ario8-card,.mx-tool-card,.tile,.panel-card';
+ const nodes=[...d.querySelectorAll(selector)].filter(el=>!el.closest('#ario-v14-layout-tools')).slice(0,180);
+ if(nodes.length){b.classList.add('ario-v33-motion-ready');const io=new IntersectionObserver(entries=>{for(const entry of entries){if(entry.isIntersecting){entry.target.classList.add('ario-v33-in');io.unobserve(entry.target)}}},{threshold:.07,rootMargin:'0px 0px -28px 0px'});
+ nodes.forEach((el,i)=>{if(el.dataset.arioV33Reveal)return;el.dataset.arioV33Reveal='1';el.style.setProperty('--ario-v33-delay',`${(i%4)*55}ms`);io.observe(el)});
+ }
+}
+// Gentle pointer spotlight within existing cards; does not move controls or content.
+if(fine&&!reduce){
+ const cards=d.querySelectorAll('body:has(header .logo-text) :is(.editorial-card,.ario-home-news-card,.feature-card,.info-card,.stat-card,.news-card,.book-card,.activity-card,.teacher-card,.student-card,.contact-card,.library-card,.management-card,.ario-school-card,.ario-school-kpi,.ario8-card,.mx-tool-card,.tile,.glass-card,.content-card,.dashboard-card,.panel-card)');
+ cards.forEach(card=>{if(card.dataset.arioV33Pointer)return;card.dataset.arioV33Pointer='1';card.addEventListener('pointermove',e=>{const box=card.getBoundingClientRect();card.style.setProperty('--ario-v33-x',`${Math.max(0,Math.min(100,(e.clientX-box.left)/box.width*100))}%`);card.style.setProperty('--ario-v33-y',`${Math.max(0,Math.min(100,(e.clientY-box.top)/box.height*100))}%`)},{passive:true})});
+}
+// Restrained parallax for decorative hero artwork only; never applies to text or buttons.
+if(fine&&!reduce){
+ const art=[...d.querySelectorAll('.ario-hero-orbit,.hero-orbit,.hero-art,.hero-orb,.hero-glow,.decorative-orb')].slice(0,8);
+ if(art.length){let pending=false,py=0;w.addEventListener('pointermove',e=>{py=((e.clientY/w.innerHeight)-.5)*-10;if(pending)return;pending=true;w.requestAnimationFrame(()=>{art.forEach((el,i)=>el.style.setProperty('--ario-v33-parallax',`${py*(1+i*.08)}px`));pending=false})},{passive:true})}
+}
+// Add accessible labels to decorative-only SVG icons when a containing control already has text.
+for(const svg of d.querySelectorAll('button svg,a[role="button"] svg')){if(!svg.hasAttribute('aria-hidden')&&!svg.hasAttribute('aria-label'))svg.setAttribute('aria-hidden','true')}
+// Avoid duplicate animation setup when pages contain dynamically inserted AI messages.
+const aiMessages=d.querySelector('.app .topbar');
+if(aiMessages&&'MutationObserver'in w){const target=d.querySelector('#messages');if(target){const observer=new MutationObserver(records=>{for(const rec of records){for(const node of rec.addedNodes){if(node.nodeType===1&&node.classList?.contains('message'))node.classList.add('ario-v33-message-in')}}});observer.observe(target,{childList:true})}}
+})();
+</script>
+"""
+
+@app.after_request
+def _ario_v33_visual_experience_response(response):
+    """Append V33 presentation enhancements after the legacy visual layers."""
+    try:
+        if response.is_streamed or response.status_code >= 400:
+            return response
+        if 'text/html' not in (response.content_type or '').lower():
+            return response
+        if request.path.startswith('/api/') or request.path.startswith('/static/'):
+            return response
+        html=response.get_data(as_text=True)
+        if not html or '</body>' not in html or 'ario-v33-visual-experience-runtime' in html:
+            return response
+        if '</head>' in html:
+            html=html.replace('</head>',ARIO_V33_VISUAL_CSS+'</head>',1)
+        html=html.replace('</body>',ARIO_V33_VISUAL_JS+'</body>',1)
+        response.set_data(html)
+    except Exception:
+        # Presentation must never make an otherwise healthy page unavailable.
+        pass
+    return response
+
+
+
+
+# ---------------------------------------------------------------------------
+# ARIO V34 — substantial visual correction layer
+# Focus: luxury login/register experience, responsive action controls,
+# functional motion/loading feedback and a coherent visual identity.
+# Additive only: existing routes, forms, labels and business logic are retained.
+# ---------------------------------------------------------------------------
+ARIO_V34_LOGIN_REDESIGN_CSS = r"""
+<style id="ario-v34-login-redesign">
+:root{
+ --ario34-ink:#07182b;--ario34-blue:#83b7ff;--ario34-cyan:#8be8dc;
+ --ario34-gold:#e7c78c;--ario34-violet:#b6a5ff;
+ --ario34-ease:cubic-bezier(.2,.78,.2,1)
+}
+/* Dedicated luxury login / registration art direction. */
+body:has(.login-topbar){
+ position:relative!important;isolation:isolate!important;overflow-x:clip!important;
+ background:
+  radial-gradient(ellipse at 13% 12%,rgba(69,125,210,.23),transparent 34%),
+  radial-gradient(ellipse at 87% 18%,rgba(70,198,183,.15),transparent 31%),
+  radial-gradient(ellipse at 55% 100%,rgba(139,112,219,.16),transparent 38%),
+  linear-gradient(135deg,#071525 0%,#0b1d32 48%,#101d35 100%)!important;
+}
+body:has(.login-topbar)::before,body:has(.login-topbar)::after{
+ content:"";position:fixed;z-index:-1;pointer-events:none;border-radius:50%;filter:blur(2px)
+}
+body:has(.login-topbar)::before{
+ width:min(58vw,720px);aspect-ratio:1;top:-28%;left:-17%;
+ background:radial-gradient(circle,rgba(96,158,255,.17),rgba(96,158,255,.035) 48%,transparent 70%);
+ animation:ario34Atmosphere 19s ease-in-out infinite alternate
+}
+body:has(.login-topbar)::after{
+ width:min(52vw,650px);aspect-ratio:1;right:-17%;bottom:-34%;
+ background:radial-gradient(circle,rgba(111,224,205,.14),rgba(151,133,255,.055) 48%,transparent 70%);
+ animation:ario34Atmosphere 23s ease-in-out infinite alternate-reverse
+}
+@keyframes ario34Atmosphere{from{transform:translate3d(-1.5%,0,0) scale(.94)}to{transform:translate3d(2%,2.5%,0) scale(1.08)}}
+body:has(.login-topbar) .ambient{opacity:.5;filter:blur(80px);animation:ario34Ambient 17s ease-in-out infinite alternate}
+@keyframes ario34Ambient{from{transform:translate3d(-12px,-8px,0) scale(.96)}to{transform:translate3d(18px,14px,0) scale(1.07)}}
+body:has(.login-topbar) .login-topbar{
+ position:relative!important;z-index:20!important;width:min(1240px,calc(100% - 48px))!important;
+ min-height:66px!important;margin:22px auto 0!important;padding:10px 16px!important;
+ display:flex!important;align-items:center!important;justify-content:space-between!important;gap:16px!important;
+ border:1px solid rgba(187,211,245,.19)!important;border-radius:21px!important;
+ background:linear-gradient(115deg,rgba(16,35,59,.83),rgba(17,37,60,.58))!important;
+ box-shadow:0 18px 55px rgba(0,0,0,.2),inset 0 1px rgba(255,255,255,.09)!important;
+ -webkit-backdrop-filter:blur(26px) saturate(155%)!important;backdrop-filter:blur(26px) saturate(155%)!important
+}
+body:has(.login-topbar) .topbar-caption{color:#dbe9fa!important;font-weight:750!important;letter-spacing:.01em}
+body:has(.login-topbar) .topbar-dot{box-shadow:0 0 0 5px rgba(117,225,203,.1),0 0 19px rgba(117,225,203,.75)!important}
+body:has(.login-topbar) .login-topbar-actions{display:flex!important;align-items:center!important;justify-content:flex-end!important;gap:9px!important;min-width:0!important;flex-wrap:wrap!important}
+body:has(.login-topbar) .login-topbar-actions>*{flex:0 0 auto!important;min-width:0!important;max-width:100%!important}
+body:has(.login-topbar) .login-topbar-actions :is(.ario-auth-install-trigger,.ario-language-trigger,.theme-toggle){
+ min-height:42px!important;border-radius:13px!important;border:1px solid rgba(183,207,239,.2)!important;
+ background:linear-gradient(135deg,rgba(255,255,255,.105),rgba(255,255,255,.035))!important;
+ color:#edf5ff!important;box-shadow:inset 0 1px rgba(255,255,255,.08),0 7px 20px rgba(0,0,0,.1)!important;
+ transition:transform .25s var(--ario34-ease),border-color .25s,background .25s,box-shadow .25s!important
+}
+body:has(.login-topbar) .login-topbar-actions :is(.ario-auth-install-trigger,.ario-language-trigger,.theme-toggle):hover{transform:translateY(-2px)!important;border-color:rgba(139,232,220,.55)!important;box-shadow:0 12px 27px rgba(0,0,0,.2),0 0 0 3px rgba(139,232,220,.055)!important}
+body:has(.login-topbar) .page{
+ position:relative!important;z-index:1!important;width:min(1240px,calc(100% - 48px))!important;
+ min-height:calc(100vh - 112px)!important;min-height:calc(100dvh - 112px)!important;
+ margin:0 auto!important;padding:clamp(30px,5vw,70px) 0!important;
+ display:grid!important;grid-template-columns:minmax(0,1.02fr) minmax(430px,.88fr)!important;
+ align-items:center!important;gap:clamp(34px,6vw,88px)!important
+}
+body:has(.login-topbar) .intro{position:relative!important;max-width:590px!important;padding:clamp(12px,2vw,25px)!important;isolation:isolate!important}
+body:has(.login-topbar) .intro:before{
+ content:"";position:absolute;inset:0 -4% -4% -3%;z-index:-1;border-radius:42px;
+ background:radial-gradient(ellipse at 20% 20%,rgba(105,157,235,.11),transparent 58%);
+ border:1px solid rgba(183,207,239,.075);box-shadow:0 30px 90px rgba(0,0,0,.09)
+}
+body:has(.login-topbar) .intro .eyebrow{
+ border:1px solid rgba(135,220,210,.27)!important;background:rgba(97,194,184,.09)!important;
+ color:#a9eee1!important;box-shadow:0 8px 25px rgba(0,0,0,.12),inset 0 1px rgba(255,255,255,.07)!important
+}
+body:has(.login-topbar) .intro h1{
+ color:#f4f8ff!important;font-size:clamp(2.5rem,5vw,4.65rem)!important;
+ line-height:1.28!important;letter-spacing:-.055em!important;text-wrap:balance!important;
+ text-shadow:0 12px 45px rgba(0,0,0,.24)!important
+}
+body:has(.login-topbar) .intro h1 span{
+ color:transparent!important;background:linear-gradient(100deg,#f0d6a0 5%,#b9d5ff 47%,#91e8d8 95%)!important;
+ -webkit-background-clip:text!important;background-clip:text!important;filter:drop-shadow(0 8px 25px rgba(119,185,220,.12))
+}
+body:has(.login-topbar) .intro-copy{max-width:49ch!important;color:#b6c9df!important;font-size:1rem!important;line-height:2.15!important}
+body:has(.login-topbar) .feature-row{gap:10px!important;flex-wrap:wrap!important}
+body:has(.login-topbar) .feature{
+ border:1px solid rgba(178,205,239,.16)!important;border-radius:13px!important;
+ background:linear-gradient(135deg,rgba(255,255,255,.09),rgba(255,255,255,.025))!important;
+ color:#dce9f8!important;padding:10px 13px!important;box-shadow:0 9px 22px rgba(0,0,0,.1),inset 0 1px rgba(255,255,255,.055)!important
+}
+body:has(.login-topbar) .feature i{color:#9ce7dc!important;filter:drop-shadow(0 0 8px rgba(139,232,220,.35))}
+body:has(.login-topbar) .visual-card{
+ position:relative!important;display:flex!important;align-items:center!important;gap:17px!important;
+ max-width:480px!important;margin-top:32px!important;padding:20px 22px!important;overflow:hidden!important;
+ border:1px solid rgba(181,207,241,.19)!important;border-radius:22px!important;
+ background:linear-gradient(115deg,rgba(25,48,75,.8),rgba(21,47,67,.48))!important;
+ box-shadow:0 20px 55px rgba(0,0,0,.2),inset 0 1px rgba(255,255,255,.09)!important;
+ -webkit-backdrop-filter:blur(20px)!important;backdrop-filter:blur(20px)!important
+}
+body:has(.login-topbar) .visual-card:after{
+ content:"";position:absolute;width:190px;height:190px;right:-70px;top:-100px;border-radius:50%;
+ background:radial-gradient(circle,rgba(137,227,215,.2),transparent 68%);pointer-events:none
+}
+body:has(.login-topbar) .visual-icon{
+ flex:0 0 54px!important;width:54px!important;height:54px!important;display:grid!important;place-items:center!important;
+ border:1px solid rgba(231,199,140,.38)!important;border-radius:17px!important;
+ background:linear-gradient(145deg,rgba(231,199,140,.23),rgba(119,162,221,.12))!important;
+ color:#f1d69f!important;font-size:1.35rem!important;box-shadow:0 0 30px rgba(231,199,140,.13),inset 0 1px rgba(255,255,255,.2)!important
+}
+body:has(.login-topbar) .visual-card strong{color:#f3f7ff!important;font-size:.96rem!important}
+body:has(.login-topbar) .visual-card p{color:#b4c9df!important;line-height:1.9!important}
+body:has(.login-topbar) .auth-wrap{width:100%!important;max-width:540px!important;min-width:0!important;justify-self:end!important;perspective:1200px!important}
+body:has(.login-topbar) .auth-card{
+ position:relative!important;isolation:isolate!important;overflow:hidden!important;width:100%!important;max-width:none!important;
+ padding:clamp(27px,3.4vw,43px)!important;border:1px solid rgba(211,226,249,.22)!important;
+ border-radius:30px!important;background:linear-gradient(145deg,rgba(20,39,64,.91),rgba(10,25,44,.86))!important;
+ box-shadow:0 38px 100px rgba(0,0,0,.39),0 8px 28px rgba(54,103,163,.13),inset 0 1px rgba(255,255,255,.14)!important;
+ -webkit-backdrop-filter:blur(28px) saturate(150%)!important;backdrop-filter:blur(28px) saturate(150%)!important;
+ transition:transform .45s var(--ario34-ease),box-shadow .45s,border-color .35s!important
+}
+body:has(.login-topbar) .auth-card:before{
+ content:"";position:absolute;inset:0 0 auto;height:2px;z-index:-1;
+ background:linear-gradient(90deg,transparent,#e8cb96 23%,#9fc7ff 54%,#8de7d8 78%,transparent);opacity:.9
+}
+body:has(.login-topbar) .auth-card:after{
+ content:"";position:absolute;z-index:-1;pointer-events:none;width:360px;height:360px;right:-230px;top:-245px;
+ border-radius:50%;background:radial-gradient(circle,rgba(125,169,240,.19),transparent 68%)
+}
+@media(hover:hover) and (pointer:fine){body:has(.login-topbar) .auth-card:hover{transform:translateY(-4px);border-color:rgba(164,205,246,.34)!important;box-shadow:0 46px 115px rgba(0,0,0,.43),0 0 0 1px rgba(142,197,239,.07),inset 0 1px rgba(255,255,255,.16)!important}}
+body:has(.login-topbar) .card-logo{gap:12px!important;margin-bottom:22px!important}
+body:has(.login-topbar) .card-logo .brand-mark{
+ position:relative!important;width:49px!important;height:49px!important;flex:0 0 49px!important;
+ border-radius:16px!important;border:1px solid rgba(235,205,148,.68)!important;
+ box-shadow:0 9px 30px rgba(213,174,105,.2),0 0 0 5px rgba(225,194,139,.055)!important;
+ animation:ario34LogoBreathe 5s ease-in-out infinite
+}
+@keyframes ario34LogoBreathe{0%,100%{box-shadow:0 9px 30px rgba(213,174,105,.2),0 0 0 5px rgba(225,194,139,.055)}50%{box-shadow:0 12px 38px rgba(213,174,105,.3),0 0 0 9px rgba(225,194,139,.035)}}
+body:has(.login-topbar) .card-logo>span{color:#c2d3e8!important;font-weight:750!important;letter-spacing:.02em}
+body:has(.login-topbar) .card-heading h2{color:#f4f7ff!important;font-size:clamp(1.45rem,2vw,1.8rem)!important;line-height:1.55!important;letter-spacing:-.025em!important}
+body:has(.login-topbar) .card-heading p{color:#aebfd4!important;line-height:2!important;font-size:.88rem!important}
+body:has(.login-topbar) .tabs{
+ display:grid!important;grid-template-columns:1fr 1fr!important;gap:6px!important;padding:5px!important;
+ border:1px solid rgba(180,204,235,.13)!important;border-radius:16px!important;
+ background:rgba(3,13,26,.38)!important;box-shadow:inset 0 2px 8px rgba(0,0,0,.15)!important
+}
+body:has(.login-topbar) .tab{min-width:0!important;border-radius:12px!important;padding:12px 8px!important;color:#aebfd4!important;font-weight:800!important;transition:all .25s var(--ario34-ease)!important}
+body:has(.login-topbar) .tab.active{color:#10233b!important;background:linear-gradient(110deg,#f0d8a8,#b7d7f8 65%,#a0e7db)!important;box-shadow:0 7px 20px rgba(121,175,213,.18),inset 0 1px rgba(255,255,255,.7)!important}
+body:has(.login-topbar) .field-label{color:#d6e3f3!important;font-weight:750!important;font-size:.82rem!important}
+body:has(.login-topbar) .input-shell{
+ position:relative!important;min-width:0!important;display:flex!important;align-items:center!important;gap:10px!important;
+ padding-inline:14px!important;border:1px solid rgba(173,199,232,.19)!important;border-radius:15px!important;
+ background:linear-gradient(115deg,rgba(4,16,31,.72),rgba(12,29,49,.72))!important;
+ box-shadow:inset 0 2px 8px rgba(0,0,0,.12),0 5px 17px rgba(0,0,0,.07)!important;
+ transition:border-color .25s,box-shadow .25s,background .25s!important
+}
+body:has(.login-topbar) .input-shell:focus-within{border-color:rgba(135,204,229,.68)!important;background:rgba(8,25,44,.94)!important;box-shadow:0 0 0 4px rgba(111,190,219,.09),0 9px 25px rgba(0,0,0,.12)!important}
+body:has(.login-topbar) .input-shell>i{color:#91c8d6!important;flex:0 0 auto!important}
+body:has(.login-topbar) .input-shell input,body:has(.login-topbar) .input-shell select{
+ min-width:0!important;width:100%!important;height:52px!important;border:0!important;outline:0!important;
+ background:transparent!important;color:#f0f6ff!important;font-size:.9rem!important;box-shadow:none!important
+}
+body:has(.login-topbar) .input-shell input::placeholder{color:#8197b1!important;opacity:1!important}
+body:has(.login-topbar) .input-shell select option{background:#10243b!important;color:#f0f6ff!important}
+body:has(.login-topbar) .input-shell .reveal{flex:0 0 36px!important;width:36px!important;height:36px!important;border-radius:10px!important;color:#a9c4df!important;background:rgba(255,255,255,.055)!important}
+body:has(.login-topbar) .submit-btn{
+ position:relative!important;display:flex!important;align-items:center!important;justify-content:center!important;gap:12px!important;
+ width:100%!important;min-width:0!important;min-height:54px!important;margin-top:8px!important;padding:12px 18px!important;
+ overflow:hidden!important;border:1px solid rgba(255,255,255,.24)!important;border-radius:15px!important;
+ background:linear-gradient(105deg,#e9c98f 0%,#b9d4f4 53%,#91e4d7 100%)!important;
+ color:#10243b!important;font-weight:900!important;letter-spacing:.005em!important;
+ box-shadow:0 13px 28px rgba(109,165,202,.2),inset 0 1px rgba(255,255,255,.72)!important;
+ transition:transform .25s var(--ario34-ease),box-shadow .25s,filter .25s!important
+}
+body:has(.login-topbar) .submit-btn:before{content:"";position:absolute;inset:-40% auto -40% -45%;width:32%;transform:skewX(-22deg);background:linear-gradient(90deg,transparent,rgba(255,255,255,.5),transparent);transition:left .65s var(--ario34-ease)}
+body:has(.login-topbar) .submit-btn:hover{transform:translateY(-2px)!important;filter:brightness(1.035)!important;box-shadow:0 17px 35px rgba(109,165,202,.28),inset 0 1px rgba(255,255,255,.8)!important}
+body:has(.login-topbar) .submit-btn:hover:before{left:120%}
+body:has(.login-topbar) .ario-auth-links{display:flex!important;align-items:center!important;justify-content:space-between!important;gap:8px 14px!important;flex-wrap:wrap!important}
+body:has(.login-topbar) .ario-auth-text-link{color:#a9d5e8!important;font-size:.78rem!important;text-decoration:none!important}
+body:has(.login-topbar) .ario-login-assurance{border:1px solid rgba(131,213,199,.17)!important;border-radius:15px!important;background:linear-gradient(110deg,rgba(83,177,165,.09),rgba(104,143,203,.075))!important;padding:13px!important}
+body:has(.login-topbar) .ario-login-assurance strong{color:#dff6ef!important}
+body:has(.login-topbar) .ario-login-assurance small{color:#a9c2d4!important;line-height:1.9!important}
+body:has(.login-topbar) .secure-note{color:#a7c0d8!important}
+body:has(.login-topbar) .bottom-note{color:#8199b3!important}
+body:has(.login-topbar) .msg{border-radius:13px!important;border:1px solid rgba(248,153,153,.24)!important;background:rgba(155,50,67,.16)!important;color:#ffd5d8!important}
+body:has(.login-topbar) .msg.success{border-color:rgba(124,226,190,.25)!important;background:rgba(49,145,112,.15)!important;color:#c6f7e5!important}
+/* The account request form gets the same premium visual language and usable scrolling. */
+body:has(.login-topbar) #form-register{gap:10px!important}
+body:has(.login-topbar) #form-register .field-hint{padding:12px 14px!important;border:1px solid rgba(145,195,226,.16)!important;border-radius:13px!important;background:rgba(102,157,204,.075)!important;color:#b9cce0!important}
+body:has(.login-topbar) .ario-forgot-form{padding:14px!important;border:1px solid rgba(145,195,226,.17)!important;border-radius:15px!important;background:rgba(4,17,32,.38)!important}
+body:has(.login-topbar) .ario-forgot-submit{width:100%!important;min-height:46px!important;border-radius:12px!important;background:linear-gradient(110deg,#e9c98f,#a9d9e8)!important;color:#10243b!important;font-weight:850!important}
+/* Correct the editor and exit controls: never clip labels or force them outside their buttons. */
+#ario-v14-layout-toggle{
+ box-sizing:border-box!important;display:inline-flex!important;align-items:center!important;justify-content:center!important;
+ flex:0 0 auto!important;min-width:max-content!important;width:auto!important;max-width:100%!important;
+ min-height:38px!important;height:auto!important;padding:8px 12px!important;margin:6px 8px!important;
+ line-height:1.35!important;white-space:nowrap!important;overflow:visible!important;text-overflow:clip!important;
+ font-size:clamp(11px,.78rem,13px)!important;letter-spacing:0!important
+}
+header #ario-v14-layout-toggle{margin:5px 8px!important;align-self:center!important;position:relative!important;z-index:12!important}
+.auth-btns .btn-outline,header .btn-outline[href="/logout"]{
+ box-sizing:border-box!important;display:inline-flex!important;align-items:center!important;justify-content:center!important;
+ flex:0 0 auto!important;min-width:max-content!important;width:auto!important;max-width:100%!important;
+ min-height:38px!important;height:auto!important;padding:8px 14px!important;line-height:1.35!important;
+ white-space:nowrap!important;overflow:visible!important;text-overflow:clip!important;border-radius:12px!important
+}
+header .auth-btns,header .login-topbar-actions{min-width:0!important;flex-wrap:wrap!important;align-items:center!important;gap:8px!important}
+header .auth-btns>*{min-width:0}
+@media(max-width:980px){
+ header:has(#ario-v14-layout-toggle){flex-wrap:wrap!important;row-gap:8px!important}
+ header #ario-v14-layout-toggle{order:4!important;margin:4px 8px!important}
+}
+/* Mobile: the login card is the primary visual anchor, with no horizontal overflow. */
+@media(max-width:900px){
+ body:has(.login-topbar) .page{grid-template-columns:minmax(0,1fr) minmax(360px,.9fr)!important;gap:26px!important;width:calc(100% - 34px)!important}
+ body:has(.login-topbar) .intro h1{font-size:clamp(2.2rem,5.3vw,3.5rem)!important}
+}
+@media(max-width:760px){
+ body:has(.login-topbar) .login-topbar{width:calc(100% - 22px)!important;margin:11px auto 0!important;padding:10px 11px!important;border-radius:17px!important;gap:8px!important}
+ body:has(.login-topbar) .topbar-caption{font-size:.72rem!important;line-height:1.6!important}
+ body:has(.login-topbar) .login-topbar-actions{width:100%!important;justify-content:center!important;gap:7px!important}
+ body:has(.login-topbar) .login-topbar-actions :is(.ario-auth-install-trigger,.ario-language-trigger,.theme-toggle){min-height:39px!important;padding:7px 10px!important;font-size:.72rem!important}
+ body:has(.login-topbar) .page{display:flex!important;flex-direction:column!important;align-items:stretch!important;width:calc(100% - 24px)!important;min-height:0!important;gap:20px!important;padding:18px 0 32px!important}
+ body:has(.login-topbar) .auth-wrap{order:-1!important;width:100%!important;max-width:560px!important;margin:0 auto!important;justify-self:stretch!important}
+ body:has(.login-topbar) .auth-card{padding:clamp(19px,5vw,28px)!important;border-radius:23px!important;transform:none!important}
+ body:has(.login-topbar) .card-logo .brand-mark{width:43px!important;height:43px!important;flex-basis:43px!important}
+ body:has(.login-topbar) .card-heading h2{font-size:clamp(1.3rem,5.4vw,1.65rem)!important}
+ body:has(.login-topbar) .input-shell input,body:has(.login-topbar) .input-shell select{height:49px!important;font-size:.85rem!important}
+ body:has(.login-topbar) .intro{order:0!important;width:100%!important;max-width:560px!important;margin:0 auto!important;padding:10px 8px!important;text-align:center!important}
+ body:has(.login-topbar) .intro:before{inset:0!important;border-radius:22px!important}
+ body:has(.login-topbar) .intro h1{font-size:clamp(2rem,8.2vw,2.9rem)!important;line-height:1.4!important}
+ body:has(.login-topbar) .intro-copy{font-size:.83rem!important;line-height:2!important}
+ body:has(.login-topbar) .feature-row{justify-content:center!important}
+ body:has(.login-topbar) .visual-card{display:flex!important;max-width:none!important;margin:18px 0 0!important;padding:15px!important;text-align:right!important}
+}
+@media(max-width:390px){
+ body:has(.login-topbar) .login-topbar-actions{gap:5px!important}
+ body:has(.login-topbar) .login-topbar-actions :is(.ario-auth-install-trigger,.ario-language-trigger,.theme-toggle){padding-inline:8px!important;font-size:.68rem!important}
+ body:has(.login-topbar) .auth-card{padding:17px 14px!important}
+ body:has(.login-topbar) .ario-auth-links{justify-content:flex-start!important}
+ body:has(.login-topbar) .ario-auth-text-link{font-size:.7rem!important}
+ #ario-v14-layout-toggle{font-size:11px!important;padding:7px 9px!important}
+}
+/* A clear, low-cost loading state for real form submissions and async controls. */
+.ario-v34-is-loading{position:relative!important;pointer-events:none!important;opacity:.84!important}
+.ario-v34-is-loading:after{content:"";width:15px;height:15px;flex:0 0 15px;border:2px solid currentColor;border-left-color:transparent;border-radius:50%;animation:ario34Spin .7s linear infinite}
+@keyframes ario34Spin{to{transform:rotate(360deg)}}
+[aria-busy="true"],.ario-v34-skeleton{position:relative!important;overflow:hidden!important}
+.ario-v34-skeleton{min-height:42px!important;border-radius:12px!important;background:rgba(132,164,199,.13)!important;color:transparent!important}
+.ario-v34-skeleton:after{content:"";position:absolute;inset:0;transform:translateX(-100%);background:linear-gradient(90deg,transparent,rgba(205,224,246,.17),transparent);animation:ario34Shimmer 1.35s ease-in-out infinite}
+@keyframes ario34Shimmer{to{transform:translateX(100%)}}
+/* Respect accessibility and low-power devices. */
+@media(prefers-reduced-motion:reduce){
+ body:has(.login-topbar)::before,body:has(.login-topbar)::after,body:has(.login-topbar) .ambient,
+ body:has(.login-topbar) .brand-mark, .ario-v34-skeleton:after{animation:none!important}
+ *,*:before,*:after{scroll-behavior:auto!important;transition-duration:.01ms!important}
+}
+</style>
+"""
+
+ARIO_V34_LOGIN_REDESIGN_JS = r"""
+<script id="ario-v34-login-redesign-runtime">
+(()=>{'use strict';
+const d=document,w=window,b=d.body;if(!b||d.documentElement.dataset.arioV34Runtime)return;d.documentElement.dataset.arioV34Runtime='1';
+const reduce=w.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+// Submission feedback only: native form submission and existing endpoints remain untouched.
+for(const form of d.querySelectorAll('form')){
+ form.addEventListener('submit',()=>{
+  const submit=form.querySelector('button[type="submit"],input[type="submit"]');
+  if(!submit||submit.disabled)return;
+  submit.classList.add('ario-v34-is-loading');submit.setAttribute('aria-busy','true');
+  submit.dataset.arioV34OriginalText=submit.tagName==='BUTTON'?submit.innerHTML:submit.value;
+  if(submit.tagName==='BUTTON'){
+   const label=submit.querySelector('span')||submit;
+   if(label===submit)submit.insertAdjacentText('afterbegin','در حال ارسال ');
+   else label.textContent='در حال ارسال…';
+  }
+ },{capture:true});
+}
+// Async buttons expose a visible busy state when the existing code sets aria-busy.
+const observeBusy=()=>{for(const el of d.querySelectorAll('[aria-busy="true"]'))el.classList.add('ario-v34-is-loading')};
+if('MutationObserver'in w)new MutationObserver(observeBusy).observe(b,{subtree:true,attributes:true,attributeFilter:['aria-busy']});
+// Fine pointer spotlight: an ambient light, not a fake cursor, so controls remain usable.
+const fine=w.matchMedia?.('(hover:hover) and (pointer:fine)').matches;
+if(fine&&!reduce){
+ let light=d.getElementById('ario-v34-pointer-light');
+ if(!light){light=d.createElement('div');light.id='ario-v34-pointer-light';light.setAttribute('aria-hidden','true');light.style.cssText='position:fixed;z-index:0;left:0;top:0;width:300px;height:300px;border-radius:50%;pointer-events:none;opacity:0;transform:translate3d(-500px,-500px,0);background:radial-gradient(circle,rgba(126,190,255,.075),rgba(132,228,213,.025) 42%,transparent 72%);filter:blur(5px);transition:opacity .25s;will-change:transform';b.append(light)}
+ let raf=0,x=0,y=0;w.addEventListener('pointermove',e=>{x=e.clientX-150;y=e.clientY-150;if(raf)return;raf=w.requestAnimationFrame(()=>{light.style.transform=`translate3d(${x}px,${y}px,0)`;light.style.opacity='1';raf=0})},{passive:true});w.addEventListener('pointerleave',()=>light.style.opacity='0',{passive:true});
+}
+// Existing cards receive a subtle pointer-following highlight without translating layout.
+if(fine&&!reduce){for(const el of d.querySelectorAll('.auth-card,.visual-card,.feature,.ario-school-card,.ario8-card,.mx-tool-card,.tile,.panel-card,.news-card,.contact-card')){
+ if(el.dataset.arioV34Pointer)return;el.dataset.arioV34Pointer='1';el.addEventListener('pointermove',e=>{const r=el.getBoundingClientRect();el.style.setProperty('--ario34-px',`${(e.clientX-r.left)/Math.max(1,r.width)*100}%`);el.style.setProperty('--ario34-py',`${(e.clientY-r.top)/Math.max(1,r.height)*100}%`)},{passive:true});
+}}
+})();
+</script>
+"""
+
+
+@app.after_request
+def _ario_v32_final_interface_response(response):
+    try:
+        if response.is_streamed or response.status_code >= 400:
+            return response
+        if 'text/html' not in (response.content_type or '').lower():
+            return response
+        if request.path.startswith('/api/') or request.path.startswith('/static/'):
+            return response
+        html = response.get_data(as_text=True)
+        if not html or '</body>' not in html or 'ario-v32-final-interface-runtime' in html:
+            return response
+        if '</head>' in html:
+            html = html.replace('</head>', ARIO_V32_FINAL_CSS + ARIO_V34_LOGIN_REDESIGN_CSS + '</head>', 1)
+        html = html.replace('</body>', ARIO_V32_FINAL_JS + ARIO_V34_LOGIN_REDESIGN_JS + '</body>', 1)
+        response.set_data(html)
+    except Exception:
+        pass
+    return response
+
+
+# ============================================================================
+# ARIO V36 — visible 3D depth for homepage and login first.
+# Additive presentation layer only: no routes, templates, controls, data,
+# permissions, navigation, or existing JavaScript handlers are replaced.
+# ============================================================================
+ARIO_V35_DEPTH_CSS = r"""<style id="ario-v36-depth-css">
+/* The scene is intentionally visible above the host background and below its content. */
+.ario-v35-depth-host{position:relative!important;isolation:isolate!important}
+.ario-v35-depth-scene{position:absolute;inset:0;z-index:0;overflow:hidden;pointer-events:none;contain:layout paint;perspective:1100px;border-radius:inherit;opacity:1}
+.ario-v35-depth-host>:not(.ario-v35-depth-scene){position:relative;z-index:2}
+.ario-v35-depth-object{position:absolute;display:block;pointer-events:none;transform-style:preserve-3d;will-change:transform,opacity}
+.ario-v35-depth-orb{width:clamp(115px,16vw,230px);height:clamp(115px,16vw,230px);right:7%;top:10%;border-radius:34% 66% 58% 42%/42% 39% 61% 58%;border:1px solid rgba(174,225,255,.52);background:radial-gradient(circle at 30% 25%,rgba(255,255,255,.76),rgba(137,205,255,.28) 20%,rgba(86,139,235,.16) 52%,rgba(70,221,207,.10) 70%,transparent 74%);box-shadow:inset -18px -22px 38px rgba(45,91,165,.20),inset 9px 10px 22px rgba(255,255,255,.25),0 25px 80px rgba(45,116,201,.22);transform:translate3d(var(--ario35-x,0px),var(--ario35-y,0px),70px) rotateX(var(--ario35-rx,0deg)) rotateY(var(--ario35-ry,0deg));animation:ario35-float-a 9s ease-in-out infinite alternate}
+.ario-v35-depth-shard{width:clamp(70px,9vw,125px);height:clamp(70px,9vw,125px);left:8%;bottom:12%;border:1px solid rgba(143,232,232,.48);border-radius:22px;background:linear-gradient(145deg,rgba(255,255,255,.38),rgba(109,172,237,.10) 55%,rgba(67,216,195,.20));box-shadow:inset 1px 1px 0 rgba(255,255,255,.40),0 20px 54px rgba(37,120,164,.20);backdrop-filter:blur(8px);transform:translate3d(calc(var(--ario35-x,0px)*-.65),calc(var(--ario35-y,0px)*-.65),95px) rotateX(calc(var(--ario35-rx,0deg)*-.7)) rotateY(calc(var(--ario35-ry,0deg)*-.7)) rotateZ(28deg);animation:ario35-float-b 11s ease-in-out infinite alternate}
+.ario-v35-depth-ring{width:clamp(145px,19vw,270px);height:clamp(145px,19vw,270px);right:19%;bottom:-12%;border:2px solid rgba(153,207,255,.34);border-radius:50%;box-shadow:inset 0 0 34px rgba(112,175,255,.10),0 0 48px rgba(91,170,218,.14);transform:translate3d(calc(var(--ario35-x,0px)*.35),calc(var(--ario35-y,0px)*.35),-18px) rotateX(68deg) rotateZ(-22deg);animation:ario35-ring-turn 25s linear infinite}
+.ario-v35-depth-cube{width:clamp(42px,5vw,68px);height:clamp(42px,5vw,68px);left:48%;top:42%;border:1px solid rgba(255,255,255,.52);border-radius:13px;background:linear-gradient(135deg,rgba(255,255,255,.35),rgba(117,176,239,.13));box-shadow:0 18px 45px rgba(36,98,167,.18),inset 0 0 20px rgba(255,255,255,.17);transform:translate3d(var(--ario35-x,0px),var(--ario35-y,0px),115px) rotateX(42deg) rotateY(48deg) rotateZ(20deg);animation:ario35-cube-turn 18s ease-in-out infinite alternate}
+.ario-v35-depth-host.ario-v35-depth-visible .ario-v35-depth-object{animation-play-state:running}
+.ario-v35-depth-host.ario-v35-depth-active .ario-v35-depth-object{will-change:transform}
+@keyframes ario35-float-a{from{translate:0 -12px}to{translate:0 22px}}
+@keyframes ario35-float-b{from{translate:0 14px}to{translate:0 -20px}}
+@keyframes ario35-ring-turn{from{rotate:0deg}to{rotate:360deg}}
+@keyframes ario35-cube-turn{from{translate:0 -8px;rotate:-10deg}to{translate:0 13px;rotate:18deg}}
+/* Homepage hero receives a stronger, unmistakable 3D stage. */
+.signature-home.ario-v35-depth-host>.ario-v35-depth-scene,.signature-hero.ario-v35-depth-host>.ario-v35-depth-scene{opacity:1!important}
+.signature-hero.ario-v35-depth-host>.ario-v35-depth-scene .ario-v35-depth-orb{right:12%;top:13%;width:clamp(150px,20vw,300px);height:clamp(150px,20vw,300px)}
+.signature-hero.ario-v35-depth-host>.ario-v35-depth-scene .ario-v35-depth-shard{left:12%;bottom:15%;width:clamp(82px,10vw,145px);height:clamp(82px,10vw,145px)}
+/* Login: keep all fields and buttons above the decorative depth layer. */
+body:has(.login-topbar) .page.ario-v35-depth-host>.ario-v35-depth-scene{opacity:.92}
+body:has(.login-topbar) .auth-card.ario-v35-depth-host{overflow:hidden}
+body:has(.login-topbar) .auth-card.ario-v35-depth-host>.ario-v35-depth-scene{opacity:.78}
+body:has(.login-topbar) .intro.ario-v35-depth-host>.ario-v35-depth-scene{opacity:.8}
+@media(max-width:700px){
+ .ario-v35-depth-scene{opacity:.72}
+ .ario-v35-depth-orb{width:94px;height:94px;right:2%;top:5%}
+ .ario-v35-depth-shard{width:54px;height:54px;left:2%;bottom:7%}
+ .ario-v35-depth-ring{width:112px;height:112px;right:12%;bottom:-5%}
+ .ario-v35-depth-cube{width:38px;height:38px}
+}
+@media(hover:none){.ario-v35-depth-object{animation-duration:17s}}
+@media(prefers-reduced-motion:reduce){.ario-v35-depth-object{animation:none!important;will-change:auto!important}.ario-v35-depth-scene{opacity:.42}}
+</style>"""
+
+ARIO_V35_DEPTH_JS = r"""<script id="ario-v36-depth-runtime">
+(()=>{'use strict';
+const doc=document,win=window,body=doc.body;
+if(!body||doc.documentElement.dataset.arioV36Depth==='1')return;
+doc.documentElement.dataset.arioV36Depth='1';
+const reduced=!!win.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+const fine=!!win.matchMedia?.('(hover:hover) and (pointer:fine)').matches;
+const login=!!doc.querySelector('.login-topbar');
+const explicit=login?['.page','.auth-card','.intro']:['.signature-home','.signature-hero'];
+const chosen=[];
+for(const selector of explicit){
+ const el=doc.querySelector(selector);
+ if(!el||el.dataset.arioV36Done)continue;
+ const r=el.getBoundingClientRect();
+ if(r.width>0&&r.height>0)chosen.push(el);
+}
+// Preserve the prior site-wide regions as a fallback/addition, but homepage and
+// login anchors above are always decorated first and never lost to wrapper filtering.
+const selectors='main,section,[class*="dashboard"],[class*="workspace"],[class*="portal"],[class*="hub"],[class*="matrix"],[class*="studio"]';
+for(const el of doc.querySelectorAll(selectors)){
+ if(el.closest('header,nav,footer,form,[role="dialog"],.modal,.dropdown-menu'))continue;
+ if(el.dataset.arioV36Done||el.classList.contains('ario-v35-depth-scene'))continue;
+ const r=el.getBoundingClientRect();
+ if(r.width<290||r.height<170||getComputedStyle(el).display==='none'||getComputedStyle(el).visibility==='hidden')continue;
+ const duplicate=chosen.some(other=>{const q=other.getBoundingClientRect();const overlap=Math.max(0,Math.min(r.right,q.right)-Math.max(r.left,q.left))*Math.max(0,Math.min(r.bottom,q.bottom)-Math.max(r.top,q.top));return Math.min(r.width*r.height,q.width*q.height)>0&&overlap/Math.min(r.width*r.height,q.width*q.height)>.96;});
+ if(!duplicate)chosen.push(el);
+}
+const makeScene=host=>{
+ if(host.dataset.arioV36Done)return;
+ host.dataset.arioV36Done='1';host.classList.add('ario-v35-depth-host');
+ const scene=doc.createElement('div');scene.className='ario-v35-depth-scene';scene.setAttribute('aria-hidden','true');
+ for(const type of ['orb','shard','ring','cube']){const object=doc.createElement('i');object.className='ario-v35-depth-object ario-v35-depth-'+type;scene.appendChild(object);}
+ host.insertBefore(scene,host.firstChild);
+ if(!reduced&&fine){let raf=0,px=0,py=0;host.addEventListener('pointermove',event=>{const rect=host.getBoundingClientRect();if(!rect.width||!rect.height)return;px=((event.clientX-rect.left)/rect.width-.5)*24;py=((event.clientY-rect.top)/rect.height-.5)*20;if(raf)return;raf=win.requestAnimationFrame(()=>{host.style.setProperty('--ario35-x',px.toFixed(1)+'px');host.style.setProperty('--ario35-y',py.toFixed(1)+'px');host.style.setProperty('--ario35-rx',(-py*.42).toFixed(2)+'deg');host.style.setProperty('--ario35-ry',(px*.42).toFixed(2)+'deg');host.classList.add('ario-v35-depth-active');raf=0;});},{passive:true});host.addEventListener('pointerleave',()=>{host.style.setProperty('--ario35-x','0px');host.style.setProperty('--ario35-y','0px');host.style.setProperty('--ario35-rx','0deg');host.style.setProperty('--ario35-ry','0deg');host.classList.remove('ario-v35-depth-active');},{passive:true});}
+};
+const start=()=>{chosen.forEach(makeScene);const hosts=chosen.filter(el=>el.dataset.arioV36Done==='1');if('IntersectionObserver'in win){const observer=new IntersectionObserver(entries=>entries.forEach(entry=>entry.target.classList.toggle('ario-v35-depth-visible',entry.isIntersecting)),{rootMargin:'160px 0px',threshold:0.001});hosts.forEach(host=>observer.observe(host));}else hosts.forEach(host=>host.classList.add('ario-v35-depth-visible'));};
+if(doc.readyState==='loading')doc.addEventListener('DOMContentLoaded',start,{once:true});else start();
+})();
+</script>"""
+
+@app.after_request
+def _ario_v35_depth_response(response):
+    """Inject a lightweight 3D depth scene into meaningful HTML page regions."""
+    try:
+        if response.is_streamed or response.status_code >= 400:
+            return response
+        if 'text/html' not in (response.content_type or '').lower():
+            return response
+        if request.path.startswith('/api/') or request.path.startswith('/static/'):
+            return response
+        html = response.get_data(as_text=True)
+        if not html or '</body>' not in html or 'ario-v36-depth-runtime' in html:
+            return response
+        if '</head>' in html:
+            html = html.replace('</head>', ARIO_V35_DEPTH_CSS + '</head>', 1)
+        html = html.replace('</body>', ARIO_V35_DEPTH_JS + '</body>', 1)
+        response.set_data(html)
+    except Exception:
+        # The decorative layer must never interfere with the existing page.
+        pass
+    return response
+
+
+
+# ============================================================================
+# V37 — distinct 3D geometry per section (sphere, triangular prism, diamond, etc.)
+# Additive override: V36 behavior remains as fallback on non-targeted legacy pages.
+# ============================================================================
+ARIO_V36_SHAPE_CSS = r"""<style id="ario-v37-shape-css">
+/* Distinct sculptural 3D objects: each page region gets its own visual language. */
+.ario-v35-depth-host{position:relative!important;isolation:isolate!important}
+.ario-v35-depth-scene{position:absolute;inset:0;z-index:0;overflow:hidden;pointer-events:none;contain:layout paint;perspective:1050px;border-radius:inherit;opacity:1}
+.ario-v35-depth-host>:not(.ario-v35-depth-scene){position:relative;z-index:2}
+.ario-v35-depth-object{position:absolute;display:block;pointer-events:none;transform-style:preserve-3d;will-change:transform,opacity}
+/* Sphere / orbital group */
+.ario-v37-sphere{width:clamp(100px,14vw,205px);aspect-ratio:1;right:8%;top:9%;border-radius:50%;border:1px solid rgba(190,230,255,.68);background:radial-gradient(circle at 29% 24%,rgba(255,255,255,.9),rgba(147,211,255,.42) 16%,rgba(88,147,231,.18) 48%,rgba(70,219,205,.06) 68%,transparent 72%);box-shadow:inset -20px -22px 35px rgba(35,83,157,.24),inset 10px 10px 24px rgba(255,255,255,.26),0 25px 70px rgba(45,116,201,.2);transform:translate3d(var(--ario37-x,0px),var(--ario37-y,0px),80px) rotateY(var(--ario37-ry,0deg));animation:ario37-drift 8s ease-in-out infinite alternate}
+.ario-v37-orbit{width:clamp(145px,19vw,260px);aspect-ratio:1;right:15%;bottom:-13%;border:2px solid rgba(153,207,255,.42);border-radius:50%;box-shadow:inset 0 0 30px rgba(112,175,255,.12),0 0 38px rgba(91,170,218,.14);transform:translate3d(var(--ario37-x,0px),var(--ario37-y,0px),-10px) rotateX(68deg) rotateZ(-25deg);animation:ario37-orbit 23s linear infinite}
+/* Triangular prism / faceted tetrahedron */
+.ario-v37-triangle{width:clamp(90px,11vw,155px);aspect-ratio:1;left:9%;bottom:13%;clip-path:polygon(50% 2%,3% 91%,97% 91%);background:linear-gradient(145deg,rgba(255,255,255,.88) 0 3%,rgba(122,202,246,.42) 4% 48%,rgba(64,121,203,.28) 49% 100%);filter:drop-shadow(0 22px 25px rgba(49,112,183,.28));transform:translate3d(calc(var(--ario37-x,0px)*-.6),calc(var(--ario37-y,0px)*-.6),105px) rotateX(24deg) rotateY(30deg);animation:ario37-triangle 10s ease-in-out infinite alternate}
+.ario-v37-triangle:after{content:"";position:absolute;inset:0;clip-path:polygon(50% 2%,50% 91%,97% 91%);background:linear-gradient(145deg,rgba(255,255,255,.25),rgba(32,95,177,.25))}
+/* Diamond crystal with two visibly different facets */
+.ario-v37-diamond{width:clamp(70px,9vw,126px);aspect-ratio:1;right:12%;top:19%;clip-path:polygon(50% 0,94% 34%,76% 100%,24% 100%,6% 34%);background:linear-gradient(125deg,rgba(255,255,255,.72) 0 22%,rgba(133,203,247,.35) 23% 48%,rgba(77,133,211,.3) 49% 73%,rgba(121,235,218,.24) 74%);filter:drop-shadow(0 18px 28px rgba(54,121,181,.27));transform:translate3d(var(--ario37-x,0px),var(--ario37-y,0px),125px) rotateY(28deg) rotateX(18deg);animation:ario37-crystal 9s ease-in-out infinite alternate}
+.ario-v37-diamond:after{content:"";position:absolute;inset:0;clip-path:polygon(50% 0,50% 100%,6% 34%);background:linear-gradient(150deg,rgba(255,255,255,.35),rgba(255,255,255,.02))}
+/* Floating glass cube, used for analytical / dashboard areas */
+.ario-v37-cube{width:clamp(46px,5.6vw,78px);aspect-ratio:1;left:13%;top:18%;border:1px solid rgba(255,255,255,.65);border-radius:12px;background:linear-gradient(135deg,rgba(255,255,255,.38),rgba(117,176,239,.12));box-shadow:0 18px 42px rgba(36,98,167,.2),inset 0 0 20px rgba(255,255,255,.2);transform:translate3d(var(--ario37-x,0px),var(--ario37-y,0px),115px) rotateX(48deg) rotateY(48deg) rotateZ(24deg);animation:ario37-cube 12s ease-in-out infinite alternate}
+/* Soft elliptical glass panel for login and reading areas */
+.ario-v37-ellipse{width:clamp(125px,17vw,225px);height:clamp(72px,9vw,125px);right:8%;bottom:9%;border:1px solid rgba(174,225,255,.48);border-radius:50%;background:linear-gradient(130deg,rgba(255,255,255,.22),rgba(96,174,224,.08));box-shadow:inset 0 0 24px rgba(255,255,255,.16),0 20px 55px rgba(55,120,180,.15);transform:translate3d(var(--ario37-x,0px),var(--ario37-y,0px),65px) rotateX(58deg) rotateZ(-18deg);animation:ario37-drift 11s ease-in-out infinite alternate}
+.ario-v35-depth-visible .ario-v35-depth-object{animation-play-state:running}
+@keyframes ario37-drift{from{translate:0 -12px}to{translate:0 19px}}
+@keyframes ario37-triangle{from{translate:0 12px;rotate:-7deg}to{translate:0 -15px;rotate:9deg}}
+@keyframes ario37-crystal{from{translate:0 -9px;rotate:-8deg}to{translate:0 15px;rotate:12deg}}
+@keyframes ario37-cube{from{translate:0 -8px;rotate:-9deg}to{translate:0 13px;rotate:15deg}}
+@keyframes ario37-orbit{from{rotate:0deg}to{rotate:360deg}}
+/* Homepage hero: spherical focal object + triangular prism + orbit. */
+.ario-v37-profile-home .ario-v37-sphere{width:clamp(145px,21vw,300px);right:11%;top:8%}
+.ario-v37-profile-home .ario-v37-triangle{width:clamp(100px,12vw,170px);left:10%;bottom:10%}
+/* Login: crystal diamond near the intro; an ellipse and sphere stay away from form controls. */
+.ario-v37-profile-auth .ario-v37-diamond{right:4%;top:7%;width:clamp(78px,10vw,140px)}
+.ario-v37-profile-auth .ario-v37-ellipse{right:3%;bottom:5%}
+.ario-v37-profile-auth .ario-v37-sphere{width:clamp(78px,9vw,125px);left:4%;right:auto;top:auto;bottom:10%}
+body:has(.login-topbar) .auth-card.ario-v35-depth-host{overflow:hidden}
+body:has(.login-topbar) .auth-card.ario-v35-depth-host>.ario-v35-depth-scene{opacity:.45}
+body:has(.login-topbar) .intro.ario-v35-depth-host>.ario-v35-depth-scene{opacity:.9}
+/* Section-specific profiles keep neighboring sections from repeating the same shapes. */
+.ario-v37-profile-triangle .ario-v37-triangle{left:auto;right:8%;top:12%;bottom:auto}
+.ario-v37-profile-diamond .ario-v37-diamond{left:8%;right:auto;top:auto;bottom:8%}
+@media(max-width:700px){
+ .ario-v35-depth-scene{opacity:.65}
+ .ario-v37-sphere{width:82px;right:2%;top:4%}
+ .ario-v37-triangle{width:62px;left:2%;bottom:5%}
+ .ario-v37-diamond{width:56px;right:3%;top:7%}
+ .ario-v37-orbit{width:110px;right:8%;bottom:-5%}
+ .ario-v37-cube{width:38px;left:3%;top:8%}
+ .ario-v37-ellipse{width:105px;height:60px}
+}
+@media(prefers-reduced-motion:reduce){.ario-v35-depth-object{animation:none!important;will-change:auto!important}.ario-v35-depth-scene{opacity:.4}}
+</style>"""
+
+ARIO_V36_SHAPE_JS = r"""<script id="ario-v37-shape-runtime">
+(()=>{'use strict';
+const doc=document,win=window,body=doc.body;
+if(!body||doc.documentElement.dataset.arioV37Shapes==='1')return;
+doc.documentElement.dataset.arioV37Shapes='1';
+// Suppress the older uniform V36 scene runtime; its CSS remains harmless as fallback.
+doc.documentElement.dataset.arioV36Depth='1';
+const reduced=!!win.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+const fine=!!win.matchMedia?.('(hover:hover) and (pointer:fine)').matches;
+const login=!!doc.querySelector('.login-topbar');
+const chosen=[];
+const add=(el,profile)=>{if(!el||el.dataset.arioV37Done)return;const r=el.getBoundingClientRect();if(r.width>0&&r.height>0){el.dataset.arioV37Profile=profile;chosen.push(el);}};
+if(login){add(doc.querySelector('.page'),'auth');add(doc.querySelector('.auth-card'),'auth');add(doc.querySelector('.intro'),'auth');}
+else {add(doc.querySelector('.signature-home'),'home');add(doc.querySelector('.signature-hero'),'home');}
+const selectors='main,section,[class*="dashboard"],[class*="workspace"],[class*="portal"],[class*="hub"],[class*="matrix"],[class*="studio"]';
+let index=0;
+for(const el of doc.querySelectorAll(selectors)){
+ if(el.closest('header,nav,footer,form,[role="dialog"],.modal,.dropdown-menu'))continue;
+ if(el.dataset.arioV37Done)continue;
+ const r=el.getBoundingClientRect(),style=getComputedStyle(el);
+ if(r.width<290||r.height<170||style.display==='none'||style.visibility==='hidden')continue;
+ const duplicate=chosen.some(other=>{const q=other.getBoundingClientRect();const overlap=Math.max(0,Math.min(r.right,q.right)-Math.max(r.left,q.left))*Math.max(0,Math.min(r.bottom,q.bottom)-Math.max(r.top,q.top));return Math.min(r.width*r.height,q.width*q.height)>0&&overlap/Math.min(r.width*r.height,q.width*q.height)>.96;});
+ if(!duplicate){const profiles=['triangle','diamond','sphere','cube'];add(el,profiles[index++%profiles.length]);}
+}
+const contents={home:['sphere','triangle','orbit'],auth:['diamond','ellipse','sphere'],triangle:['triangle','orbit'],diamond:['diamond','cube'],sphere:['sphere','orbit'],cube:['cube','diamond']};
+const makeScene=host=>{
+ if(host.dataset.arioV37Done)return;
+ host.dataset.arioV37Done='1';host.classList.add('ario-v35-depth-host','ario-v37-profile-'+(host.dataset.arioV37Profile||'triangle'));
+ const scene=doc.createElement('div');scene.className='ario-v35-depth-scene';scene.setAttribute('aria-hidden','true');
+ const profile=host.dataset.arioV37Profile||'triangle';
+ for(const type of (contents[profile]||contents.triangle)){const object=doc.createElement('i');object.className='ario-v35-depth-object ario-v37-'+type;scene.appendChild(object);}
+ host.insertBefore(scene,host.firstChild);
+ if(!reduced&&fine){let raf=0,px=0,py=0;host.addEventListener('pointermove',event=>{const rect=host.getBoundingClientRect();if(!rect.width||!rect.height)return;px=((event.clientX-rect.left)/rect.width-.5)*22;py=((event.clientY-rect.top)/rect.height-.5)*18;if(raf)return;raf=win.requestAnimationFrame(()=>{host.style.setProperty('--ario37-x',px.toFixed(1)+'px');host.style.setProperty('--ario37-y',py.toFixed(1)+'px');host.style.setProperty('--ario37-ry',(px*.5).toFixed(2)+'deg');raf=0;});},{passive:true});host.addEventListener('pointerleave',()=>{host.style.setProperty('--ario37-x','0px');host.style.setProperty('--ario37-y','0px');host.style.setProperty('--ario37-ry','0deg');},{passive:true});}
+};
+const start=()=>{chosen.forEach(makeScene);const hosts=chosen.filter(el=>el.dataset.arioV37Done==='1');if('IntersectionObserver'in win){const observer=new IntersectionObserver(entries=>entries.forEach(entry=>entry.target.classList.toggle('ario-v35-depth-visible',entry.isIntersecting)),{rootMargin:'180px 0px',threshold:.001});hosts.forEach(host=>observer.observe(host));}else hosts.forEach(host=>host.classList.add('ario-v35-depth-visible'));};
+if(doc.readyState==='loading')doc.addEventListener('DOMContentLoaded',start,{once:true});else start();
+})();
+</script>"""
+
+
+@app.after_request
+def _ario_v37_shape_response(response):
+    try:
+        if response.is_streamed or response.status_code >= 400:
+            return response
+        if 'text/html' not in (response.content_type or '').lower():
+            return response
+        if request.path.startswith('/api/') or request.path.startswith('/static/'):
+            return response
+        html = response.get_data(as_text=True)
+        if not html or '</body>' not in html or 'ario-v37-shape-runtime' in html:
+            return response
+        if '</head>' in html:
+            html = html.replace('</head>', ARIO_V36_SHAPE_CSS + '</head>', 1)
+        html = html.replace('</body>', ARIO_V36_SHAPE_JS + '</body>', 1)
+        response.set_data(html)
+    except Exception:
+        pass
+    return response
+
+
+
+# ============================================================================
+# ARIO V38 — refined, genuinely dimensional geometry for home and login.
+# Rebuilds only the decorative scenes; existing content, forms and controls stay.
+# ============================================================================
+ARIO_V38_REFINED_CSS = r"""<style id="ario-v38-refined-css">
+/* Retire the malformed flat triangular shard from every prior visual layer. */
+.ario-v35-depth-shard,.ario-v37-triangle{display:none!important}
+/* Home: retain the successful glass sphere, with a single elegant orbital ring. */
+.ario-v35-depth-host{position:relative!important;isolation:isolate!important}
+.ario-v35-depth-host>:not(.ario-v38-scene){position:relative;z-index:2}
+.ario-v38-scene{position:absolute;inset:0;z-index:0;overflow:hidden;pointer-events:none;contain:layout paint;perspective:1400px;border-radius:inherit;transform-style:preserve-3d}
+.ario-v38-object{position:absolute;display:block;pointer-events:none;transform-style:preserve-3d;backface-visibility:visible;will-change:transform}
+.ario-v38-sphere{width:clamp(150px,21vw,305px);aspect-ratio:1;right:10%;top:9%;border-radius:50%;border:1px solid rgba(210,239,255,.72);background:radial-gradient(circle at 28% 23%,rgba(255,255,255,.98) 0 3%,rgba(223,246,255,.78) 7%,rgba(131,196,255,.46) 19%,rgba(75,133,218,.25) 43%,rgba(30,79,157,.12) 65%,rgba(48,185,183,.08) 74%,transparent 76%);box-shadow:inset -28px -30px 48px rgba(16,54,121,.30),inset 12px 13px 30px rgba(255,255,255,.38),0 28px 85px rgba(40,113,197,.24);transform:translate3d(var(--ario38-x,0px),var(--ario38-y,0px),100px);animation:ario38-sphere-float 8s ease-in-out infinite alternate}
+.ario-v38-orbit{width:clamp(190px,26vw,370px);aspect-ratio:1;right:5%;top:1%;border:2px solid rgba(177,224,255,.44);border-left-color:rgba(255,255,255,.88);border-bottom-color:rgba(84,178,220,.2);border-radius:50%;box-shadow:0 0 28px rgba(110,183,239,.15),inset 0 0 20px rgba(255,255,255,.08);transform:translate3d(var(--ario38-x,0px),var(--ario38-y,0px),35px) rotateX(69deg) rotateZ(-22deg);animation:ario38-orbit 24s linear infinite}
+/* A true six-faced cube: each face is a separate plane in 3D space. */
+.ario-v38-cube{width:76px;height:76px;left:12%;top:18%;transform:translate3d(var(--ario38-x,0px),var(--ario38-y,0px),120px) rotateX(-24deg) rotateY(-34deg);animation:ario38-cube-float 9s ease-in-out infinite alternate}
+.ario-v38-cube-face{position:absolute;inset:0;border:1px solid rgba(228,246,255,.78);background:linear-gradient(145deg,rgba(235,249,255,.43),rgba(86,154,220,.13));box-shadow:inset 0 0 20px rgba(255,255,255,.15);backface-visibility:visible}
+.ario-v38-cube-face:nth-child(1){transform:translateZ(38px)}
+.ario-v38-cube-face:nth-child(2){transform:rotateY(180deg) translateZ(38px)}
+.ario-v38-cube-face:nth-child(3){transform:rotateY(90deg) translateZ(38px)}
+.ario-v38-cube-face:nth-child(4){transform:rotateY(-90deg) translateZ(38px)}
+.ario-v38-cube-face:nth-child(5){transform:rotateX(90deg) translateZ(38px)}
+.ario-v38-cube-face:nth-child(6){transform:rotateX(-90deg) translateZ(38px)}
+.ario-v38-cube-glint{position:absolute;inset:8px;border:1px solid rgba(255,255,255,.25);transform:translateZ(39px);pointer-events:none}
+.ario-v38-profile-home .ario-v38-cube{display:none}
+/* Other page areas get geometry selected from their actual subject and visible copy. */
+.ario-v38-profile-exam .ario-v38-sphere{display:none}
+.ario-v38-profile-exam .ario-v38-cube{left:auto;right:9%;top:13%}
+.ario-v38-profile-exam .ario-v38-orbit{right:auto;left:7%;top:auto;bottom:-8%;width:clamp(145px,18vw,245px)}
+.ario-v38-profile-matrix .ario-v38-orbit{display:none}
+.ario-v38-profile-matrix .ario-v38-sphere{right:auto;left:8%;top:9%;width:clamp(105px,14vw,190px)}
+.ario-v38-profile-matrix .ario-v38-cube{left:auto;right:9%;top:auto;bottom:12%}
+.ario-v38-profile-library .ario-v38-cube{display:none}
+.ario-v38-profile-library .ario-v38-sphere{right:8%;top:8%;width:clamp(115px,16vw,220px)}
+.ario-v38-profile-library .ario-v38-orbit{right:2%;top:4%;width:clamp(155px,21vw,285px)}
+.ario-v38-profile-ai .ario-v38-sphere{right:7%;top:8%}
+.ario-v38-profile-ai .ario-v38-cube{left:9%;top:auto;bottom:10%}
+.ario-v38-profile-ai .ario-v38-orbit{right:3%;top:1%;opacity:.62}
+/* Login scene is deliberately a restrained sphere + solid glass cube pair. */
+.ario-v38-profile-auth .ario-v38-sphere{width:clamp(88px,10vw,142px);right:5%;top:8%;left:auto}
+.ario-v38-profile-auth .ario-v38-orbit{width:clamp(135px,16vw,215px);right:2%;top:4%;opacity:.8}
+.ario-v38-profile-auth .ario-v38-cube{width:68px;height:68px;left:5%;top:auto;bottom:10%;transform:translate3d(var(--ario38-x,0px),var(--ario38-y,0px),145px) rotateX(-28deg) rotateY(-38deg)}
+.ario-v38-profile-intro .ario-v38-sphere{width:clamp(100px,13vw,180px);left:6%;right:auto;top:10%}
+.ario-v38-profile-intro .ario-v38-orbit{width:clamp(155px,19vw,260px);left:2%;right:auto;top:4%}
+.ario-v38-profile-intro .ario-v38-cube{left:auto;right:10%;top:auto;bottom:13%;width:56px;height:56px}
+/* Keep the login card and all form controls above the scene; no blue veil on fields. */
+body:has(.login-topbar) .auth-card{position:relative;isolation:isolate;overflow:hidden}
+body:has(.login-topbar) .auth-card>.ario-v38-scene{z-index:0;opacity:.78}
+body:has(.login-topbar) .auth-card>.card-heading,
+body:has(.login-topbar) .auth-card>.tabs,
+body:has(.login-topbar) .auth-card>.auth-form,
+body:has(.login-topbar) .auth-card>.ario-forgot-form,
+body:has(.login-topbar) .auth-card>.secure-note,
+body:has(.login-topbar) .auth-card>.bottom-note{position:relative;z-index:5}
+body:has(.login-topbar) .auth-form .field-label{position:relative;z-index:6}
+body:has(.login-topbar) .auth-form .input-shell{position:relative;z-index:6;isolation:isolate}
+body:has(.login-topbar) .auth-form .input-shell input{position:relative;z-index:2;background:rgba(255,255,255,.97)!important;background-image:none!important;color:#111827!important;border:1px solid rgba(204,216,231,.95)!important;box-shadow:inset 0 1px 0 rgba(255,255,255,.95)!important;opacity:1!important;-webkit-text-fill-color:#111827!important;caret-color:#111827!important}
+body:has(.login-topbar) .auth-form .input-shell input::placeholder{color:#526174!important;opacity:1!important}
+body:has(.login-topbar) .auth-form .input-shell input:focus{background:rgba(255,255,255,1)!important;border-color:rgba(116,174,208,.9)!important;box-shadow:0 0 0 3px rgba(94,160,198,.13)!important}
+body:has(.login-topbar) .auth-form .input-shell>i{color:#475569!important}
+body:has(.login-topbar) .auth-form .input-shell>i,body:has(.login-topbar) .auth-form .input-shell .reveal{z-index:7}
+/* Remove the unexplained English scroll label from the homepage hero. */
+.signature-hero .hero-scroll{display:none!important;visibility:hidden!important}
+@keyframes ario38-sphere-float{from{translate:0 -9px}to{translate:0 17px}}
+@keyframes ario38-cube-float{from{translate:0 -8px;rotate:-5deg}to{translate:0 13px;rotate:5deg}}
+@keyframes ario38-orbit{from{rotate:0deg}to{rotate:360deg}}
+@media(max-width:700px){
+ .ario-v38-sphere{width:clamp(92px,27vw,145px);right:3%;top:5%}
+ .ario-v38-orbit{width:clamp(125px,37vw,190px);right:0;top:2%}
+ .ario-v38-cube{width:48px;height:48px;left:4%;top:17%}
+ .ario-v38-cube-face:nth-child(n){transform-origin:center}
+ .ario-v38-cube-face:nth-child(1){transform:translateZ(24px)}
+ .ario-v38-cube-face:nth-child(2){transform:rotateY(180deg) translateZ(24px)}
+ .ario-v38-cube-face:nth-child(3){transform:rotateY(90deg) translateZ(24px)}
+ .ario-v38-cube-face:nth-child(4){transform:rotateY(-90deg) translateZ(24px)}
+ .ario-v38-cube-face:nth-child(5){transform:rotateX(90deg) translateZ(24px)}
+ .ario-v38-cube-face:nth-child(6){transform:rotateX(-90deg) translateZ(24px)}
+ .ario-v38-cube-glint{transform:translateZ(25px)}
+ .ario-v38-profile-auth .ario-v38-cube{width:44px;height:44px;left:3%;bottom:7%;top:auto}
+ .ario-v38-profile-auth .ario-v38-sphere{width:78px;right:3%;top:5%}
+ .ario-v38-profile-auth .ario-v38-orbit{width:118px;right:0;top:2%}
+}
+@media(prefers-reduced-motion:reduce){.ario-v38-object{animation:none!important;will-change:auto!important}}
+</style>"""
+
+ARIO_V38_REFINED_JS = r"""<script id="ario-v38-refined-runtime">
+(()=>{'use strict';
+const d=document,w=window,body=d.body;if(!body||d.documentElement.dataset.arioV38Ready==='1')return;d.documentElement.dataset.arioV38Ready='1';
+const login=!!d.querySelector('.login-topbar');
+// Remove only the obsolete decorative scene nodes; no page content or controls.
+d.querySelectorAll('.ario-v35-depth-scene').forEach(n=>n.remove());
+d.querySelectorAll('.ario-v35-depth-host').forEach(n=>n.classList.remove('ario-v35-depth-host','ario-v35-depth-visible','ario-v35-depth-active'));
+d.querySelectorAll('.hero-scroll').forEach(n=>n.remove());
+const hosts=[];const add=(el,profile)=>{if(!el||hosts.some(x=>x.el===el))return;const r=el.getBoundingClientRect();if(r.width<1||r.height<1)return;hosts.push({el,profile});};
+if(login){add(d.querySelector('.intro'),'intro');add(d.querySelector('.auth-card'),'auth');}
+else {add(d.querySelector('.signature-hero'),'home');}
+// Add restrained, non-repeating geometry to other large content sections.
+if(!login){let idx=0;for(const el of d.querySelectorAll('main section,main [class*="dashboard"],main [class*="workspace"],main [class*="portal"],main [class*="matrix"],main [class*="studio"]')){
+ if(el.closest('header,nav,footer,form,[role="dialog"],.modal,.dropdown-menu')||el===d.querySelector('.signature-hero'))continue;
+ const r=el.getBoundingClientRect(),s=getComputedStyle(el);if(r.width<340||r.height<190||s.display==='none'||s.visibility==='hidden')continue;
+ if(hosts.some(x=>{const q=x.el.getBoundingClientRect();const area=Math.max(0,Math.min(r.right,q.right)-Math.max(r.left,q.left))*Math.max(0,Math.min(r.bottom,q.bottom)-Math.max(r.top,q.top));return area/Math.max(1,Math.min(r.width*r.height,q.width*q.height))>.9;}))continue;
+ const copy=(el.innerText||el.textContent||'').slice(0,1800).toLowerCase();let profile;if(/آزمون|امتحان|رقابت|quiz|exam|test/.test(copy))profile='exam';else if(/ماتریکس|matrix|محاسبات|ریاضی|فرمول/.test(copy))profile='matrix';else if(/کتابخانه|کتاب|مطالعه|خواندن|library|reading/.test(copy))profile='library';else if(/هوش مصنوعی|دستیار|vyra|\bai\b|هوشمند/.test(copy))profile='ai';else profile=['exam','matrix','library','ai'][idx++%4];add(el,profile);
+ }}
+const make=({el,profile})=>{el.classList.add('ario-v35-depth-host','ario-v38-profile-'+profile);const scene=d.createElement('div');scene.className='ario-v38-scene';scene.setAttribute('aria-hidden','true');
+ const sphere=d.createElement('i');sphere.className='ario-v38-object ario-v38-sphere';scene.appendChild(sphere);
+ const orbit=d.createElement('i');orbit.className='ario-v38-object ario-v38-orbit';scene.appendChild(orbit);
+ const cube=d.createElement('i');cube.className='ario-v38-object ario-v38-cube';for(let i=0;i<6;i++){const face=d.createElement('i');face.className='ario-v38-cube-face';cube.appendChild(face);}const glint=d.createElement('i');glint.className='ario-v38-cube-glint';cube.appendChild(glint);scene.appendChild(cube);
+ el.insertBefore(scene,el.firstChild);
+ const reduced=!!w.matchMedia?.('(prefers-reduced-motion: reduce)').matches,fine=!!w.matchMedia?.('(hover:hover) and (pointer:fine)').matches;
+ if(!reduced&&fine){let raf=0,x=0,y=0;el.addEventListener('pointermove',e=>{const r=el.getBoundingClientRect();if(!r.width||!r.height||raf)return;x=((e.clientX-r.left)/r.width-.5)*18;y=((e.clientY-r.top)/r.height-.5)*16;raf=w.requestAnimationFrame(()=>{el.style.setProperty('--ario38-x',x.toFixed(1)+'px');el.style.setProperty('--ario38-y',y.toFixed(1)+'px');raf=0;});},{passive:true});el.addEventListener('pointerleave',()=>{el.style.setProperty('--ario38-x','0px');el.style.setProperty('--ario38-y','0px');},{passive:true});}
+};
+const start=()=>{hosts.forEach(make);if('IntersectionObserver'in w){const io=new IntersectionObserver(es=>es.forEach(e=>{e.target.querySelectorAll('.ario-v38-object').forEach(o=>o.style.animationPlayState=e.isIntersecting?'running':'paused');}),{rootMargin:'140px 0px'});hosts.forEach(x=>io.observe(x.el));}};
+if(d.readyState==='loading')d.addEventListener('DOMContentLoaded',start,{once:true});else start();
+})();
+</script>"""
+
+@app.after_request
+def _ario_v38_refined_response(response):
+    """Install the refined 3D scenes and supersede the previous decorative scripts."""
+    try:
+        if response.is_streamed or response.status_code >= 400:
+            return response
+        if 'text/html' not in (response.content_type or '').lower():
+            return response
+        if request.path.startswith('/api/') or request.path.startswith('/static/'):
+            return response
+        html = response.get_data(as_text=True)
+        if not html or '</body>' not in html or 'ario-v38-refined-runtime' in html:
+            return response
+        # Marker strings prevent earlier additive hooks from reinserting their old scenes.
+        if '</head>' in html:
+            html = html.replace('</head>', ARIO_V38_REFINED_CSS + '</head>', 1)
+        html = html.replace('</body>', '<!-- ario-v36-depth-runtime ario-v37-shape-runtime superseded -->' + ARIO_V38_REFINED_JS + '</body>', 1)
+        response.set_data(html)
+    except Exception:
+        pass
+    return response
+
+
+
+ARIO_V39_COMPOSITION_CSS = r"""<style id="ario-v39-composition-css">
+/* V39: purposeful placement; decorative geometry never sits on top of copy or controls. */
+.ario-v39-host{position:relative!important;isolation:isolate!important}
+.ario-v39-host>:not(.ario-v39-scene){position:relative;z-index:2}
+.ario-v39-scene{position:absolute;inset:0;z-index:0;pointer-events:none;overflow:visible;perspective:1200px;transform-style:preserve-3d}
+.ario-v39-shape{position:absolute;display:block;pointer-events:none;transform-style:preserve-3d;will-change:transform}
+.ario-v39-cube,.ario-v39-cube-face{display:none!important}
+.ario-v39-shape:not(.ario-v39-sphere):not(.ario-v39-orbit){display:none!important}
+/* Homepage keeps the sphere that was liked; no extra geometry is placed over cards. */
+.ario-v39-home .ario-v39-sphere{width:clamp(145px,20vw,285px);aspect-ratio:1;right:8%;top:-1%;border-radius:50%;border:1px solid rgba(218,242,255,.78);background:radial-gradient(circle at 28% 23%,rgba(255,255,255,.98) 0 3%,rgba(222,246,255,.78) 8%,rgba(126,192,255,.45) 22%,rgba(63,126,215,.22) 48%,rgba(38,88,162,.08) 68%,transparent 74%);box-shadow:inset -27px -30px 48px rgba(16,54,121,.3),inset 12px 13px 30px rgba(255,255,255,.36),0 28px 85px rgba(40,113,197,.23);animation:ario39-sphere 8s ease-in-out infinite alternate;transform:translate3d(var(--ario39-x,0px),var(--ario39-y,0px),90px)}
+.ario-v39-home .ario-v39-orbit{width:clamp(185px,25vw,350px);aspect-ratio:1;right:4%;top:-9%;border:2px solid rgba(177,224,255,.38);border-left-color:rgba(255,255,255,.78);border-bottom-color:rgba(84,178,220,.18);border-radius:50%;box-shadow:0 0 28px rgba(110,183,239,.12);transform:rotateX(69deg) rotateZ(-22deg);animation:ario39-orbit 26s linear infinite}
+/* Home stats stay as a clean four-column row; editorial cards stay untouched. */
+.signature-home .home-stats{display:grid!important;grid-template-columns:repeat(4,minmax(0,1fr))!important;align-items:stretch!important}
+.signature-home .home-stats>div{min-width:0!important}
+@media(max-width:760px){.signature-home .home-stats{grid-template-columns:repeat(2,minmax(0,1fr))!important}.ario-v39-home .ario-v39-sphere{width:clamp(90px,27vw,142px);right:2%;top:-1%}.ario-v39-home .ario-v39-orbit{width:clamp(125px,38vw,190px);right:0;top:-7%}}
+/* SchoolYar: sphere in the identity/hero area, cube only in the analytical panel and class browser. */
+.ario-v39-school-hero .ario-v39-sphere{width:118px;height:118px;left:5%;right:auto;top:12%;border-radius:50%;border:1px solid rgba(210,241,255,.45);background:radial-gradient(circle at 30% 25%,rgba(255,255,255,.7),rgba(118,184,244,.24) 28%,rgba(39,99,173,.08) 68%,transparent 74%);box-shadow:inset -14px -15px 26px rgba(8,35,78,.28),0 18px 40px rgba(44,113,192,.16);animation:ario39-sphere 9s ease-in-out infinite alternate;opacity:.75}
+.ario-v39-school-class .ario-v39-cube{width:54px;height:54px;left:16px;top:50%;margin-top:-27px;transform:rotateX(-25deg) rotateY(-35deg);animation:ario39-cube 10s ease-in-out infinite alternate;opacity:.17}
+.ario-v39-cube-face{position:absolute;inset:0;border:1px solid rgba(200,229,255,.72);background:linear-gradient(145deg,rgba(226,243,255,.3),rgba(71,137,205,.08));box-shadow:inset 0 0 14px rgba(255,255,255,.12);backface-visibility:visible}
+.ario-v39-cube-face:nth-child(1){transform:translateZ(29px)}.ario-v39-cube-face:nth-child(2){transform:rotateY(180deg) translateZ(29px)}.ario-v39-cube-face:nth-child(3){transform:rotateY(90deg) translateZ(29px)}.ario-v39-cube-face:nth-child(4){transform:rotateY(-90deg) translateZ(29px)}.ario-v39-cube-face:nth-child(5){transform:rotateX(90deg) translateZ(29px)}.ario-v39-cube-face:nth-child(6){transform:rotateX(-90deg) translateZ(29px)}
+.ario-v39-school-class .ario-v39-scene{overflow:hidden;border-radius:inherit}
+.ario-v39-school-class{padding-left:82px!important}
+.ario-v39-home-second-card{padding-left:116px!important;position:relative!important;min-height:100%!important}
+.ario-v39-home-second-card .ario-v39-cube{width:62px;height:62px;left:24px;top:50%;margin-top:-31px;transform:rotateX(-27deg) rotateY(-36deg);animation:ario39-cube 10s ease-in-out infinite alternate;opacity:.42}
+.ario-v39-home-second-card .ario-v39-cube-face:nth-child(1){transform:translateZ(31px)}.ario-v39-home-second-card .ario-v39-cube-face:nth-child(2){transform:rotateY(180deg) translateZ(31px)}.ario-v39-home-second-card .ario-v39-cube-face:nth-child(3){transform:rotateY(90deg) translateZ(31px)}.ario-v39-home-second-card .ario-v39-cube-face:nth-child(4){transform:rotateY(-90deg) translateZ(31px)}.ario-v39-home-second-card .ario-v39-cube-face:nth-child(5){transform:rotateX(90deg) translateZ(31px)}.ario-v39-home-second-card .ario-v39-cube-face:nth-child(6){transform:rotateX(-90deg) translateZ(31px)}
+.ario-v39-home-second-card .ario-v39-scene{overflow:visible!important}
+
+.ario-v39-school-tools .ario-v39-sphere{width:78px;height:78px;left:18px;bottom:18px;border-radius:50%;border:1px solid rgba(135,224,211,.5);background:radial-gradient(circle at 30% 25%,rgba(255,255,255,.75),rgba(92,208,191,.2) 28%,rgba(26,104,130,.05) 72%,transparent 76%);box-shadow:inset -12px -12px 22px rgba(5,45,65,.2),0 15px 35px rgba(45,180,175,.12);animation:ario39-sphere 10s ease-in-out infinite alternate;opacity:.55}
+@media(max-width:700px){.ario-v39-school-class{padding-left:18px!important}.ario-v39-school-class .ario-v39-cube{width:34px;height:34px;left:auto;right:12px;top:12px;margin:0;opacity:.10}.ario-v39-home-second-card{padding-left:82px!important}.ario-v39-home-second-card .ario-v39-cube{width:42px;height:42px;left:16px;margin-top:-21px;opacity:.3}.ario-v39-school-class .ario-v39-cube-face:nth-child(1){transform:translateZ(17px)}.ario-v39-school-class .ario-v39-cube-face:nth-child(2){transform:rotateY(180deg) translateZ(17px)}.ario-v39-school-class .ario-v39-cube-face:nth-child(3){transform:rotateY(90deg) translateZ(17px)}.ario-v39-school-class .ario-v39-cube-face:nth-child(4){transform:rotateY(-90deg) translateZ(17px)}.ario-v39-school-class .ario-v39-cube-face:nth-child(5){transform:rotateX(90deg) translateZ(17px)}.ario-v39-school-class .ario-v39-cube-face:nth-child(6){transform:rotateX(-90deg) translateZ(17px)}.ario-v39-home-second-card .ario-v39-cube-face:nth-child(1){transform:translateZ(21px)}.ario-v39-home-second-card .ario-v39-cube-face:nth-child(2){transform:rotateY(180deg) translateZ(21px)}.ario-v39-home-second-card .ario-v39-cube-face:nth-child(3){transform:rotateY(90deg) translateZ(21px)}.ario-v39-home-second-card .ario-v39-cube-face:nth-child(4){transform:rotateY(-90deg) translateZ(21px)}.ario-v39-home-second-card .ario-v39-cube-face:nth-child(5){transform:rotateX(90deg) translateZ(21px)}.ario-v39-home-second-card .ario-v39-cube-face:nth-child(6){transform:rotateX(-90deg) translateZ(21px)}}
+/* Library: smaller image, readable copy beside it, three small pieces around the outside only. */
+.library-responsibles{position:relative!important;isolation:isolate!important;grid-template-columns:minmax(0,.72fr) minmax(0,1.28fr)!important;gap:30px!important;align-items:center!important;padding:26px 22px!important;margin-top:56px!important}
+.library-responsibles-photo,.library-responsibles-card{position:relative;z-index:2;min-width:0}
+.library-responsibles-photo{min-height:270px!important;height:100%;max-height:310px!important;border-radius:24px!important}
+.library-responsibles-card{min-height:270px;padding:clamp(22px,3vw,38px)!important}
+.ario-v39-library .ario-v39-cube{width:42px;height:42px;left:-22px;top:50%;margin-top:-21px;transform:rotateX(-25deg) rotateY(-35deg);animation:ario39-cube 9s ease-in-out infinite alternate;opacity:.38}
+.ario-v39-library .ario-v39-sphere{width:58px;height:58px;right:-22px;top:50%;margin-top:-29px;border-radius:50%;border:1px solid rgba(205,235,255,.65);background:radial-gradient(circle at 30% 25%,rgba(255,255,255,.8),rgba(111,176,232,.25) 34%,rgba(49,107,180,.05) 72%,transparent 76%);box-shadow:inset -12px -12px 20px rgba(15,51,94,.2),0 14px 30px rgba(45,110,180,.15);animation:ario39-sphere 8s ease-in-out infinite alternate;opacity:.62}
+.ario-v39-library .ario-v39-orbit{width:118px;height:38px;left:50%;bottom:-18px;border:1px solid rgba(161,207,239,.42);border-radius:50%;transform:translateX(-50%) rotateX(62deg);animation:ario39-orbit 22s linear infinite;opacity:.62}
+@media(max-width:760px){.library-responsibles{grid-template-columns:minmax(0,1fr)!important;gap:12px!important;padding:18px 10px!important}.library-responsibles-photo{min-height:220px!important;max-height:235px!important}.library-responsibles-card{min-height:0;padding:22px!important}.ario-v39-library .ario-v39-cube{width:30px;height:30px;left:-5px;top:50%;margin-top:-15px;opacity:.22}.ario-v39-library .ario-v39-sphere{width:40px;height:40px;right:-5px;top:50%;margin-top:-20px;opacity:.38}.ario-v39-library .ario-v39-orbit{width:82px;height:27px;bottom:-12px}}
+
+/* V41 home rhythm: the four metric tiles stay in one aligned row on desktop.
+   Staff cards never receive 3D overlays or repeated circles/cubes. */
+.signature-home .home-stats{grid-template-columns:repeat(4,minmax(0,1fr))!important;gap:18px!important;align-items:stretch!important}
+.signature-home .home-stats>div{min-width:0!important;overflow:hidden!important}
+.signature-home .home-stats>div:before,.signature-home .home-stats>div:after{content:none!important;display:none!important}
+.signature-home .home-stats .ario-v39-scene,.signature-home .home-stats .ario-v39-shape{display:none!important}
+.staff-list .staff-row,.staff-community-visual,.staff-community-photo,.staff-community-copy{transform:none}
+.staff-list .ario-v39-scene,.staff-list .ario-v39-shape,.staff-community-visual .ario-v39-scene{display:none!important}
+@media(max-width:760px){.signature-home .home-stats{grid-template-columns:repeat(2,minmax(0,1fr))!important}}
+@keyframes ario39-sphere{from{translate:0 -7px}to{translate:0 12px}}@keyframes ario39-cube{from{translate:0 -5px;rotate:-4deg}to{translate:0 8px;rotate:4deg}}@keyframes ario39-orbit{from{rotate:0deg}to{rotate:360deg}}
+@media(prefers-reduced-motion:reduce){.ario-v39-shape{animation:none!important;will-change:auto!important}}
+</style>"""
+
+ARIO_V39_COMPOSITION_JS = r"""<script id="ario-v39-composition-runtime">
+(()=>{'use strict';const d=document,w=window,root=d.documentElement;if(root.dataset.arioV39Ready==='1')return;root.dataset.arioV39Ready='1';
+// Remove only generated decorations from V35-V38. Never touch actual page content.
+d.querySelectorAll('.ario-v35-depth-scene,.ario-v38-scene,.ario-v39-scene').forEach(n=>n.remove());
+d.querySelectorAll('.ario-v35-depth-host,.ario-v38-profile-home,.ario-v38-profile-auth,.ario-v38-profile-intro,.ario-v38-profile-exam,.ario-v38-profile-matrix,.ario-v38-profile-library,.ario-v38-profile-ai').forEach(n=>n.classList.remove('ario-v35-depth-host','ario-v35-depth-visible','ario-v35-depth-active','ario-v38-profile-home','ario-v38-profile-auth','ario-v38-profile-intro','ario-v38-profile-exam','ario-v38-profile-matrix','ario-v38-profile-library','ario-v38-profile-ai'));
+const path=location.pathname,home=!!d.querySelector('.signature-home'),library=path==='/library'||!!d.querySelector('.library-responsibles'),school=path==='/school'||path.startsWith('/school/');
+const make=(el,kind,shapes)=>{if(!el||el.dataset.arioV39Scene)return;el.dataset.arioV39Scene='1';el.classList.add('ario-v39-host','ario-v39-'+kind);const scene=d.createElement('div');scene.className='ario-v39-scene';scene.setAttribute('aria-hidden','true');for(const shape of shapes){const node=d.createElement('i');node.className='ario-v39-shape ario-v39-'+shape;if(shape==='cube'){for(let i=0;i<6;i++){const face=d.createElement('i');face.className='ario-v39-cube-face';node.appendChild(face);}}scene.appendChild(node);}el.insertBefore(scene,el.firstChild);};
+if(home){
+ make(d.querySelector('.signature-hero'),'home',['sphere','orbit']);
+ /* One deliberate cube lives in the second information card's reserved side rail.
+    The large feature band, staff rows, and all other cards stay decoration-free. */
+ /* Removed the former cube: the homepage uses circular geometry only. */
+}
+if(school){
+ /* No generic sphere on every SchoolYar page and no geometry over the school-wide analytics copy. */
+ /* No cube or square 3D decorations in SchoolYar. */
+ const tools=[...d.querySelectorAll('.ario-hub-block')].find(el=>/مرکز ابزارهای مدرسه/.test(el.innerText||''));
+ make(tools,'school-tools',['sphere']);
+}
+if(library){make(d.querySelector('.library-responsibles'),'library',['sphere','orbit']);}
+// Desktop pointer parallax is limited to these few decorative host regions.
+const fine=w.matchMedia&&w.matchMedia('(hover:hover) and (pointer:fine)').matches,reduced=w.matchMedia&&w.matchMedia('(prefers-reduced-motion: reduce)').matches;
+if(fine&&!reduced)d.querySelectorAll('.ario-v39-host').forEach(el=>{let raf=0;el.addEventListener('pointermove',e=>{if(raf)return;const r=el.getBoundingClientRect(),x=((e.clientX-r.left)/Math.max(1,r.width)-.5)*12,y=((e.clientY-r.top)/Math.max(1,r.height)-.5)*10;raf=w.requestAnimationFrame(()=>{el.style.setProperty('--ario39-x',x.toFixed(1)+'px');el.style.setProperty('--ario39-y',y.toFixed(1)+'px');raf=0;});},{passive:true});el.addEventListener('pointerleave',()=>{el.style.setProperty('--ario39-x','0px');el.style.setProperty('--ario39-y','0px');},{passive:true});});
+})();
+</script>"""
+
+@app.after_request
+def _ario_v39_composition_response(response):
+    """Apply section-specific 3D composition without repeating geometry across cards."""
+    try:
+        if response.is_streamed or response.status_code >= 400 or "text/html" not in (response.content_type or "").lower():
+            return response
+        if request.path.startswith("/api/") or request.path.startswith("/static/"):
+            return response
+        html = response.get_data(as_text=True)
+        if not html or "</body>" not in html or "ario-v39-composition-runtime" in html:
+            return response
+        if "</head>" in html:
+            html = html.replace("</head>", ARIO_V39_COMPOSITION_CSS + "</head>", 1)
+        html = html.replace("</body>", ARIO_V39_COMPOSITION_JS + "</body>", 1)
+        response.set_data(html)
+    except Exception:
+        pass
+    return response
+
+
+ARIO_V40_PASSWORD_LAMP_CSS = r"""<style id="ario-v42-lamp-css">
+/* V42: centered overhead pull-cord lamp; the support disappears behind the login card. */
+.auth-wrap.ario-v40-lamp-wrap{position:relative!important;padding-top:142px!important;isolation:isolate!important;overflow:visible!important}
+.auth-wrap.ario-v40-lamp-wrap>.auth-card{position:relative!important;z-index:4!important}
+/* The upright support is deliberately layered behind the card, so its lower end is clipped by the card edge. */
+.auth-wrap.ario-v40-lamp-wrap:before{content:"";position:absolute;z-index:1;top:27px;left:50%;width:7px;height:115px;transform:translateX(-50%);border-radius:8px;background:linear-gradient(90deg,#050608 0%,#343941 35%,#090b0e 72%,#50545a 100%);box-shadow:0 0 0 1px rgba(255,255,255,.09),3px 4px 8px rgba(0,0,0,.25);pointer-events:none}
+/* A broad, soft semi-circular pool of warm light, behind the login card. */
+.auth-wrap.ario-v40-lamp-wrap:after{content:"";position:absolute;z-index:2;pointer-events:none;top:63px;left:50%;width:min(112%,760px);height:235px;transform:translateX(-50%);opacity:0;background:radial-gradient(ellipse 68% 58% at 50% 0%,rgba(255,231,174,.48) 0%,rgba(255,218,139,.30) 32%,rgba(255,205,112,.14) 60%,rgba(255,198,95,0) 100%);filter:blur(9px);clip-path:ellipse(50% 50% at 50% 0%);transition:opacity .42s ease}
+.ario-v40-lamp{position:absolute;z-index:6;top:0;left:50%;width:190px;height:137px;transform:translateX(-50%);display:flex;align-items:center;flex-direction:column;pointer-events:none}
+/* Half-dome shade: black outer shell, bright inner rim, and a real underside lens. */
+.ario-v40-lamp-body{position:relative;z-index:4;width:112px;height:58px;margin-top:0;border-radius:112px 112px 15px 15px;background:linear-gradient(155deg,#414750 0%,#20252c 24%,#080a0d 72%,#303640 100%);border:1px solid rgba(255,255,255,.24);box-shadow:0 12px 22px rgba(0,0,0,.4),inset 0 2px 5px rgba(255,255,255,.18);transform:perspective(180px) rotateX(-8deg);overflow:hidden}
+.ario-v40-lamp-body:before{content:"";position:absolute;left:9px;right:9px;top:5px;height:18px;border-radius:100% 100% 20% 20%;background:linear-gradient(180deg,rgba(255,255,255,.14),rgba(255,255,255,0));border-top:1px solid rgba(255,255,255,.2)}
+.ario-v40-lamp-body:after{content:"";position:absolute;left:7px;right:7px;bottom:-2px;height:9px;border-radius:0 0 50% 50%;background:linear-gradient(180deg,#c5a15e,#6e542d 75%,#24201a);border:1px solid rgba(255,229,170,.3)}
+.ario-v40-lamp-lens{position:absolute;z-index:2;left:50%;bottom:1px;transform:translateX(-50%);width:74px;height:10px;border-radius:0 0 50% 50%;background:linear-gradient(180deg,#fff2c9,#d6ad62 75%,#8a6938);box-shadow:0 0 0 rgba(255,220,145,0);transition:box-shadow .35s,filter .35s}
+.ario-v40-lamp-cord{z-index:5;height:45px;width:0;border-left:2px dotted rgba(205,208,213,.96);margin-top:1px;margin-left:112px;position:relative;filter:drop-shadow(1px 1px 1px rgba(0,0,0,.45));transition:height .18s ease}
+.ario-v40-lamp-toggle{z-index:6;pointer-events:auto;position:relative;margin-top:0;margin-left:112px;width:17px;height:17px;padding:0;border-radius:50%;border:1px solid rgba(255,255,255,.85);background:radial-gradient(circle at 32% 27%,#fff7df 0 8%,#d8b46d 30%,#936a2e 72%,#493419 100%);box-shadow:0 3px 10px rgba(0,0,0,.4),0 0 0 2px rgba(221,184,108,.13);cursor:grab;touch-action:none;transition:transform .18s,box-shadow .3s,background .3s}
+.ario-v40-lamp-toggle:active{cursor:grabbing}
+.ario-v40-lamp-toggle:focus-visible{outline:3px solid #9bdcff;outline-offset:4px}
+.ario-v40-lamp-label{position:absolute;top:124px;left:50%;transform:translateX(-50%);white-space:nowrap;color:#a9bad1;font-size:10px;font-weight:750;opacity:.82;transition:opacity .2s}
+.auth-wrap.ario-v40-lamp-on:after{opacity:1}
+.auth-wrap.ario-v40-lamp-on .ario-v40-lamp-lens{filter:brightness(1.8);box-shadow:0 0 16px 8px rgba(255,226,158,.82),0 0 48px 25px rgba(255,205,112,.42)}
+.auth-wrap.ario-v40-lamp-on .ario-v40-lamp-toggle{background:radial-gradient(circle at 32% 27%,#fff 0 8%,#fff1b8 30%,#f0c66b 72%,#a87528 100%);box-shadow:0 0 0 4px rgba(255,218,137,.2),0 0 24px rgba(255,211,120,.9)}
+.auth-wrap.ario-v40-lamp-on .ario-v40-lamp-body{box-shadow:0 12px 22px rgba(0,0,0,.34),0 0 30px rgba(255,211,127,.38),inset 0 2px 5px rgba(255,255,255,.18)}
+.ario-v40-lamp.ario-v41-pulling .ario-v40-lamp-toggle{transform:translateY(18px) scale(1.08)}
+.ario-v40-lamp.ario-v41-pulling .ario-v40-lamp-cord{height:63px}
+@media(max-width:600px){.auth-wrap.ario-v40-lamp-wrap{padding-top:132px!important}.auth-wrap.ario-v40-lamp-wrap:before{height:105px}.auth-wrap.ario-v40-lamp-wrap:after{width:calc(100% + 14px);height:190px;top:60px}.ario-v40-lamp{transform:translateX(-50%) scale(.88);transform-origin:top center}}
+@media(prefers-reduced-motion:reduce){.ario-v40-lamp-toggle,.ario-v40-lamp-lens,.ario-v40-lamp-body,.ario-v40-lamp-cord,.auth-wrap.ario-v40-lamp-wrap:after{transition:none!important}}
+</style>"""
+
+ARIO_V40_PASSWORD_LAMP_JS = r"""<script id="ario-v42-lamp-runtime">
+(()=>{'use strict';
+ const d=document;
+ const install=()=>{
+  const wrap=d.querySelector('.auth-wrap'),card=wrap?.querySelector('.auth-card'),password=d.getElementById('login-password');
+  if(!wrap||!card||!password||d.getElementById('ario-v40-lamp'))return;
+  wrap.classList.add('ario-v40-lamp-wrap');
+  const lamp=d.createElement('div');lamp.className='ario-v40-lamp';lamp.id='ario-v40-lamp';
+  lamp.innerHTML='<div class="ario-v40-lamp-body" aria-hidden="true"><i class="ario-v40-lamp-lens"></i></div><span class="ario-v40-lamp-cord" aria-hidden="true"></span><button class="ario-v40-lamp-toggle" type="button" aria-label="بند چراغ را پایین بکش" aria-pressed="false" title="بند را به پایین بکش"></button><span class="ario-v40-lamp-label" aria-hidden="true">بند را بکش</span>';
+  wrap.insertBefore(lamp,card);
+  const toggle=lamp.querySelector('button');let startY=null,dragged=false,pointerId=null;
+  const setLamp=on=>{
+   password.type=on?'text':'password';
+   wrap.classList.toggle('ario-v40-lamp-on',on);
+   toggle.setAttribute('aria-pressed',String(on));
+   toggle.setAttribute('aria-label',on?'دوباره بند را بکش تا چراغ خاموش شود و رمز پنهان شود':'بند چراغ را پایین بکش تا روشن شود');
+   toggle.title=on?'برای خاموش کردن چراغ، بند را دوباره پایین بکش':'برای روشن کردن چراغ، بند را به پایین بکش';
+   lamp.querySelector('.ario-v40-lamp-label').textContent=on?'چراغ روشن':'بند را بکش';
+  };
+  const pull=()=>{lamp.classList.add('ario-v41-pulling');setLamp(!wrap.classList.contains('ario-v40-lamp-on'));window.setTimeout(()=>lamp.classList.remove('ario-v41-pulling'),260);};
+  toggle.addEventListener('pointerdown',e=>{if(e.button!==undefined&&e.button!==0)return;startY=e.clientY;dragged=false;pointerId=e.pointerId;try{toggle.setPointerCapture(pointerId)}catch(_){ }});
+  toggle.addEventListener('pointermove',e=>{if(startY===null||e.pointerId!==pointerId)return;if(e.clientY-startY>4){dragged=true;lamp.classList.add('ario-v41-pulling')}});
+  const finish=e=>{if(startY===null||e.pointerId!==pointerId)return;const distance=e.clientY-startY;startY=null;pointerId=null;lamp.classList.remove('ario-v41-pulling');if(distance>4||!dragged)pull();};
+  toggle.addEventListener('pointerup',finish);toggle.addEventListener('pointercancel',()=>{startY=null;pointerId=null;lamp.classList.remove('ario-v41-pulling')});
+  toggle.addEventListener('click',e=>{if(e.detail===0)pull();e.preventDefault()});
+ };
+ if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',install,{once:true});else install();
+})();
+</script>"""
+
+@app.after_request
+def _ario_v40_password_lamp_response(response):
+    """Add the V42 centered overhead pull-chain lamp to the login page only."""
+    try:
+        if globals().get('ARIO_V45_ACTIVE'):
+            return response
+        if response.is_streamed or response.status_code >= 400 or 'text/html' not in (response.content_type or '').lower():
+            return response
+        if request.path not in ('/login', '/signin', '/'):
+            return response
+        html = response.get_data(as_text=True)
+        if not html or '</body>' not in html or 'ario-v42-lamp-runtime' in html:
+            return response
+        if 'id="login-password"' not in html or 'class="auth-wrap"' not in html:
+            return response
+        if '</head>' in html:
+            html = html.replace('</head>', ARIO_V40_PASSWORD_LAMP_CSS + '</head>', 1)
+        html = html.replace('</body>', ARIO_V40_PASSWORD_LAMP_JS + '</body>', 1)
+        response.set_data(html)
+    except Exception:
+        pass
+    return response
+
+
+
+
+# ARIO V41 DESIGN REVISION
+# - Login: black bedside-style pull-chain lamp; each pull toggles warm yellow light
+#   and password visibility. The glow spans the login card and is responsive.
+# - Home: preserve the approved hero sphere/orbit; reserve one 3D cube in the
+#   second information card's side rail; keep staff cards free of decorations.
+# - SchoolYar: remove generic repeated hero sphere and analytics cube; keep
+#   restrained cube in class browser and sphere in the tools section only.
+# - Library: smaller image, copy beside it, and three restrained decorations
+#   positioned outside the content (left, right, and below).
+
+
+# ARIO V42 LOGIN LAMP REVISION
+# - Rebuild the login lamp as a centered overhead half-dome shade with pull cord.
+# - A vertical support is visible above the card and its lower portion is hidden behind the card.
+# - Pulling the cord toggles a broad warm semicircular light pool and password visibility.
+
+
+# ARIO V43 LIVE PRESENCE + CIRCULAR DESIGN REVISION
+# - Login pull cord moved to the side corner; lamp support ends at the card edge.
+# - Login field text and placeholders are dark for legibility.
+# - Hero sphere/orbit moved upward into the blue focal circle.
+# - Removed cube/square 3D decorations; retained spherical/orbital accents only.
+# - Four homepage metrics remain the only statistic cards; removed their extra ornaments.
+# - Live online count now comes from shared SQLite presence, including anonymous visitors.
+# - Admin live list shows all active authenticated usernames, excluding anonymous visitors.
+
+
+# ============================================================================
+# ARIO V44 — pull-lamp login reveal + centered homepage hero sphere
+# The existing login forms, endpoints, and the intro panel are preserved.
+# ============================================================================
+ARIO_V44_LOGIN_CSS = r"""<style id="ario-v44-pull-lamp-css">
+/* Initial login state: retain the intro panel; replace only the form card with the lamp. */
+body:has(.login-topbar) .auth-wrap.ario-v44-lamp-ready{position:relative!important;display:flex!important;flex-direction:column!important;align-items:center!important;justify-self:stretch!important;width:100%!important;max-width:560px!important;min-height:440px!important;padding:0!important;overflow:visible!important;isolation:isolate!important}
+body:has(.login-topbar) .auth-wrap.ario-v44-lamp-ready>.auth-card{display:none!important}
+.ario-v44-lamp-stage{position:relative;display:flex;align-items:flex-start;justify-content:center;width:100%;min-height:410px;padding:22px 12px 0;isolation:isolate;overflow:visible}
+.ario-v44-lamp-stage[hidden]{display:none!important}
+.ario-v44-lamp-mount{position:absolute;top:0;left:50%;width:12px;height:64px;transform:translateX(-50%);border-radius:12px;background:linear-gradient(90deg,#090b10 0%,#414852 24%,#12161d 55%,#050609 100%);box-shadow:0 4px 14px rgba(0,0,0,.34),inset 1px 0 rgba(255,255,255,.22);z-index:1}
+.ario-v44-lamp-shade{position:absolute;top:47px;left:50%;width:clamp(220px,31vw,310px);height:132px;transform:translateX(-50%);border-radius:165px 165px 30px 30px/132px 132px 30px 30px;background:linear-gradient(150deg,#626a76 0%,#252b34 17%,#080b10 58%,#171c24 82%,#555d67 100%);border:1px solid rgba(255,255,255,.28);box-shadow:0 25px 42px rgba(0,0,0,.43),inset 0 3px 8px rgba(255,255,255,.2),inset -10px -12px 20px rgba(0,0,0,.38);z-index:3;overflow:visible}
+.ario-v44-lamp-shade:before{content:"";position:absolute;inset:8px 18px auto;height:37px;border-radius:100% 100% 28% 28%;background:linear-gradient(180deg,rgba(255,255,255,.23),rgba(255,255,255,.015));border-top:1px solid rgba(255,255,255,.24);filter:blur(.2px)}
+.ario-v44-lamp-shade:after{content:"";position:absolute;left:13px;right:13px;bottom:-2px;height:19px;border-radius:0 0 50% 50%;background:linear-gradient(180deg,#e2c58b 0%,#9b7843 32%,#29231a 100%);border:1px solid rgba(255,226,169,.48);box-shadow:0 4px 13px rgba(0,0,0,.35)}
+.ario-v44-lamp-bulb{position:absolute;z-index:4;left:50%;bottom:4px;width:56px;height:16px;transform:translateX(-50%);border-radius:50%;background:radial-gradient(ellipse at 50% 25%,#fff9d9 0%,#f5d98f 35%,#a47b3e 78%,#4a3922 100%);box-shadow:0 0 0 rgba(255,222,142,0);transition:box-shadow .4s,filter .4s}
+.ario-v44-lamp-pull{position:absolute;z-index:7;left:calc(50% + clamp(88px,12vw,126px));top:158px;width:3px;height:86px;border-radius:5px;background:repeating-linear-gradient(to bottom,#e9e3d5 0 3px,transparent 3px 7px);filter:drop-shadow(1px 2px 2px rgba(0,0,0,.55));transform-origin:top center;transition:height .2s ease}
+.ario-v44-lamp-handle{position:absolute;z-index:8;left:calc(50% + clamp(80px,11.6vw,119px));top:237px;width:22px;height:22px;padding:0;border-radius:50%;border:1px solid rgba(255,255,255,.82);background:radial-gradient(circle at 30% 25%,#fff8df 0 8%,#e6c47b 30%,#9b7135 72%,#493318 100%);box-shadow:0 4px 12px rgba(0,0,0,.42),0 0 0 3px rgba(225,191,120,.12);cursor:grab;touch-action:none;transition:transform .2s,box-shadow .3s}
+.ario-v44-lamp-handle:active{cursor:grabbing}
+.ario-v44-lamp-handle:focus-visible{outline:3px solid #9bdcff;outline-offset:5px}
+.ario-v44-lamp-beam{position:absolute;z-index:0;top:154px;left:50%;width:min(132%,700px);height:280px;transform:translateX(-50%);opacity:0;pointer-events:none;background:radial-gradient(ellipse 66% 60% at 50% 0%,rgba(255,238,184,.54) 0%,rgba(255,219,137,.34) 34%,rgba(255,203,111,.15) 65%,transparent 100%);filter:blur(12px);clip-path:ellipse(50% 50% at 50% 0%);transition:opacity .45s ease}
+.ario-v44-lamp-stage.ario-v44-lit .ario-v44-lamp-beam{opacity:1}
+.ario-v44-lamp-stage.ario-v44-lit .ario-v44-lamp-bulb{filter:brightness(1.7);box-shadow:0 0 18px 9px rgba(255,228,163,.9),0 0 60px 32px rgba(255,205,113,.48)}
+.ario-v44-lamp-stage.ario-v44-lit .ario-v44-lamp-shade{box-shadow:0 25px 42px rgba(0,0,0,.38),0 0 42px rgba(255,211,128,.24),inset 0 3px 8px rgba(255,255,255,.2),inset -10px -12px 20px rgba(0,0,0,.38)}
+.ario-v44-lamp-stage.ario-v44-pulling .ario-v44-lamp-handle{transform:translateY(23px) scale(1.08)}
+.ario-v44-lamp-stage.ario-v44-pulling .ario-v44-lamp-pull{height:109px}
+.ario-v44-lamp-hint{position:absolute;top:333px;left:50%;transform:translateX(-50%);width:max-content;max-width:90%;color:rgba(224,234,247,.78);font-size:12px;font-weight:700;letter-spacing:.02em;text-align:center;text-shadow:0 2px 12px rgba(0,0,0,.3);pointer-events:none}
+.ario-v44-lamp-reset{display:none;align-self:flex-end;position:relative;z-index:8;margin:0 0 12px;padding:10px 18px;border:1px solid rgba(255,255,255,.46);border-radius:999px;color:#fff;font-family:inherit;font-size:12px;font-weight:800;line-height:1.4;cursor:pointer;background:linear-gradient(110deg,#ff5b8d,#ff9e55 22%,#f3d45b 42%,#53d6ad 62%,#56a5ff 82%,#b17bff);background-size:220% 100%;box-shadow:0 9px 25px rgba(77,111,210,.25),inset 0 1px rgba(255,255,255,.38);transition:transform .25s,filter .25s,background-position .5s}
+.ario-v44-lamp-reset:hover{transform:translateY(-2px);background-position:100% 0;filter:saturate(1.15)}
+.ario-v44-lamp-reset:focus-visible{outline:3px solid #a9d8ff;outline-offset:4px}
+.auth-wrap.ario-v44-form-open>.ario-v44-lamp-reset{display:inline-flex;align-items:center;gap:8px}
+body:has(.login-topbar) .auth-wrap.ario-v44-form-open>.auth-card{display:block!important;width:100%!important}
+body:has(.login-topbar) .auth-wrap.ario-v44-form-open{min-height:0!important;padding:0!important}
+/* The pull lamp replaces the login card, so the redundant eye control is removed. */
+#form-login .reveal{display:none!important}
+@media(max-width:900px){body:has(.login-topbar) .auth-wrap.ario-v44-lamp-ready{max-width:600px!important;min-height:390px!important}.ario-v44-lamp-stage{min-height:380px;padding-top:12px}.ario-v44-lamp-shade{top:38px;width:clamp(205px,43vw,290px);height:118px}.ario-v44-lamp-mount{height:54px}.ario-v44-lamp-pull{top:143px;left:calc(50% + clamp(78px,17vw,116px));height:78px}.ario-v44-lamp-handle{top:214px;left:calc(50% + clamp(70px,16.4vw,109px))}.ario-v44-lamp-beam{top:139px;height:250px}.ario-v44-lamp-hint{top:308px}}
+@media(max-width:600px){body:has(.login-topbar) .page{gap:10px!important}body:has(.login-topbar) .auth-wrap.ario-v44-lamp-ready{min-height:350px!important;width:100%!important}.ario-v44-lamp-stage{min-height:340px;padding-top:7px}.ario-v44-lamp-shade{top:31px;width:min(76vw,260px);height:105px}.ario-v44-lamp-mount{height:47px;width:10px}.ario-v44-lamp-pull{top:128px;left:calc(50% + min(29vw,100px));height:75px}.ario-v44-lamp-handle{top:197px;left:calc(50% + min(26.5vw,91px));width:21px;height:21px}.ario-v44-lamp-beam{top:124px;width:calc(100% + 28px);height:220px}.ario-v44-lamp-hint{top:282px;font-size:11px}.ario-v44-lamp-reset{align-self:center;margin-bottom:10px}}
+@media(prefers-reduced-motion:reduce){.ario-v44-lamp-shade,.ario-v44-lamp-bulb,.ario-v44-lamp-pull,.ario-v44-lamp-handle,.ario-v44-lamp-beam,.ario-v44-lamp-reset{transition:none!important}}
+/* Keep the approved homepage hero orb inside the large blue halo. */
+.signature-hero.ario-v39-home .ario-v39-sphere{right:13%!important;top:50%!important;translate:0 -50%!important;width:clamp(170px,23vw,330px)!important;z-index:1!important}
+.signature-hero.ario-v39-home .ario-v39-orbit{right:7%!important;top:50%!important;bottom:auto!important;width:clamp(230px,31vw,430px)!important;transform:translateY(-50%) rotateX(69deg) rotateZ(-22deg)!important;z-index:0!important}
+/* Remove decorative square/cube geometry site-wide, without changing content cards or controls. */
+body:has(header .logo-text) :is(.ario-v35-depth-shard,.ario-v35-depth-cube,.ario-v37-cube,.ario-v37-triangle,.ario-v37-diamond,.ario-v37-ellipse,.ario-v39-cube,.ario-v39-cube-face){display:none!important}
+@media(max-width:760px){.signature-hero.ario-v39-home .ario-v39-sphere{right:8%!important;top:47%!important;width:clamp(125px,37vw,190px)!important}.signature-hero.ario-v39-home .ario-v39-orbit{right:2%!important;top:47%!important;width:clamp(175px,49vw,255px)!important}}
+</style>"""
+
+ARIO_V44_LOGIN_JS = r"""<script id="ario-v44-pull-lamp-runtime">
+(()=>{'use strict';const d=document,w=window;const install=()=>{
+ const wrap=d.querySelector('body:has(.login-topbar) .auth-wrap'),card=wrap?.querySelector(':scope > .auth-card'),password=d.getElementById('login-password');
+ if(!wrap||!card||wrap.dataset.arioV44Ready==='1')return;wrap.dataset.arioV44Ready='1';
+ // Remove the obsolete password-eye button; lamp pull is the single visibility control.
+ wrap.querySelectorAll('#form-login .reveal').forEach(el=>el.remove());
+ const stage=d.createElement('div');stage.className='ario-v44-lamp-stage';stage.setAttribute('role','group');stage.setAttribute('aria-label','چراغ ورود به سامانه آریو');
+ stage.innerHTML='<span class="ario-v44-lamp-beam" aria-hidden="true"></span><span class="ario-v44-lamp-mount" aria-hidden="true"></span><div class="ario-v44-lamp-shade" aria-hidden="true"><span class="ario-v44-lamp-bulb"></span></div><span class="ario-v44-lamp-pull" aria-hidden="true"></span><button type="button" class="ario-v44-lamp-handle" aria-label="زنجیر چراغ را پایین بکش تا فرم ورود باز شود" aria-pressed="false"></button>';
+ const reset=d.createElement('button');reset.type='button';reset.className='ario-v44-lamp-reset';reset.innerHTML='<i class="fa-solid fa-rotate-left" aria-hidden="true"></i><span>بازنشانی</span>';
+ wrap.insertBefore(stage,card);wrap.insertBefore(reset,card);card.hidden=true;card.style.display='none';wrap.classList.add('ario-v44-lamp-ready');
+ const handle=stage.querySelector('.ario-v44-lamp-handle');let startY=null,pointerId=null,dragged=false,opened=false;
+ const reveal=()=>{if(opened)return;opened=true;stage.hidden=true;card.hidden=false;card.style.display='block';if(password)password.type='text';wrap.classList.add('ario-v44-form-open');handle.setAttribute('aria-pressed','true');const first=card.querySelector('#login-username');if(first)w.setTimeout(()=>first.focus({preventScroll:true}),180);};
+ const pull=()=>{stage.classList.add('ario-v44-pulling');stage.classList.add('ario-v44-lit');w.setTimeout(reveal,280);};
+ handle.addEventListener('pointerdown',e=>{if(e.button!==undefined&&e.button!==0)return;startY=e.clientY;pointerId=e.pointerId;dragged=false;try{handle.setPointerCapture(pointerId)}catch(_){}});
+ handle.addEventListener('pointermove',e=>{if(startY===null||e.pointerId!==pointerId)return;if(e.clientY-startY>3){dragged=true;stage.classList.add('ario-v44-pulling')}});
+ const finish=e=>{if(startY===null||e.pointerId!==pointerId)return;const delta=e.clientY-startY;startY=null;pointerId=null;stage.classList.remove('ario-v44-pulling');if(delta>3||!dragged)pull()};
+ handle.addEventListener('pointerup',finish);handle.addEventListener('pointercancel',()=>{startY=null;pointerId=null;stage.classList.remove('ario-v44-pulling')});
+ handle.addEventListener('click',e=>{if(e.detail===0)pull();e.preventDefault()});
+ reset.addEventListener('click',()=>{opened=false;wrap.classList.remove('ario-v44-form-open');card.hidden=true;card.style.display='none';if(password)password.type='password';stage.hidden=false;stage.classList.remove('ario-v44-lit','ario-v44-pulling');handle.setAttribute('aria-pressed','false');});
+};if(d.readyState==='loading')d.addEventListener('DOMContentLoaded',install,{once:true});else install();})();
+</script>"""
+
+@app.after_request
+def _ario_v44_pull_lamp_and_home_response(response):
+    """Legacy V44 injector disabled by the V45 consolidated renderer."""
+    try:
+        if globals().get('ARIO_V45_ACTIVE'):
+            return response
+        if response.is_streamed or response.status_code >= 400 or 'text/html' not in (response.content_type or '').lower():
+            return response
+        if request.path.startswith('/api/') or request.path.startswith('/static/'):
+            return response
+        html=response.get_data(as_text=True)
+        if not html or '</body>' not in html or 'ario-v44-pull-lamp-runtime' in html:
+            return response
+        if '</head>' in html:
+            html=html.replace('</head>',ARIO_V44_LOGIN_CSS+'</head>',1)
+        if 'class="auth-wrap"' in html and 'class="login-topbar"' in html:
+            html=html.replace('</body>','<!-- ario-v42-lamp-runtime superseded by V44 -->'+ARIO_V44_LOGIN_JS+'</body>',1)
+        response.set_data(html)
+    except Exception:
+        pass
+    return response
+
+# ARIO V44 NOTES
+# - Login starts with a large centered pull-lamp instead of the login form.
+# - Pulling the cord reveals the original login/register/forgot-password card.
+# - Rainbow reset button returns to the lamp-only state; intro copy remains visible.
+# - Removed the redundant password eye control; lamp is the only password reveal.
+# - Recentered the original hero sphere and orbit inside the blue halo.
+# - Suppressed decorative square/cube geometry without changing functional cards.
+
+
+# ============================================================================
+# ARIO V45 — corrected, consolidated login lamp + actual homepage A-orbit move
+# V45 intentionally supersedes both older lamp injectors to prevent duplicates.
+# ============================================================================
+ARIO_V45_ACTIVE = True
+
+ARIO_V45_CSS = r"""<style id="ario-v45-visual-corrections">
+/* LOGIN: the lamp is the initial replacement for the form card, not an extra ornament. */
+body:has(.login-topbar) .page{align-items:center!important}
+body:has(.login-topbar) .auth-wrap.ario-v45-ready{position:relative!important;display:flex!important;flex-direction:column!important;align-items:center!important;justify-self:stretch!important;width:100%!important;max-width:590px!important;min-width:0!important;min-height:470px!important;height:auto!important;padding:0!important;gap:0!important;overflow:visible!important;isolation:isolate!important}
+body:has(.login-topbar) .auth-wrap.ario-v45-ready>.auth-card{display:none!important}
+body:has(.login-topbar) .auth-wrap.ario-v45-open>.auth-card{display:block!important;width:100%!important;max-width:100%!important;min-width:0!important}
+body:has(.login-topbar) .auth-wrap.ario-v45-open{min-height:0!important;height:auto!important;padding:0!important}
+.ario-v45-lamp-stage{position:relative;display:flex;align-items:flex-start;justify-content:center;width:100%;min-height:465px;padding:18px 8px 0;isolation:isolate;overflow:visible;touch-action:pan-y}
+.ario-v45-lamp-stage[hidden]{display:none!important}
+.ario-v45-lamp-mount{position:absolute;z-index:2;top:0;left:50%;width:13px;height:72px;transform:translateX(-50%);border-radius:12px;background:linear-gradient(90deg,#05070b 0%,#59616c 23%,#171c24 51%,#030509 100%);box-shadow:0 5px 15px rgba(0,0,0,.4),inset 1px 0 rgba(255,255,255,.28)}
+.ario-v45-lamp-shade{position:absolute;z-index:4;top:53px;left:50%;width:clamp(290px,39vw,385px);height:164px;transform:translateX(-50%);border-radius:195px 195px 42px 42px/164px 164px 42px 42px;background:linear-gradient(148deg,#626b78 0%,#303742 12%,#111720 39%,#05080d 68%,#202733 87%,#68717c 100%);border:1px solid rgba(255,255,255,.34);box-shadow:0 28px 48px rgba(0,0,0,.48),inset 0 4px 10px rgba(255,255,255,.19),inset -12px -15px 25px rgba(0,0,0,.5);overflow:visible}
+.ario-v45-lamp-shade:before{content:"";position:absolute;top:12px;left:9%;right:9%;height:43px;border-radius:100%;background:linear-gradient(180deg,rgba(255,255,255,.25),rgba(255,255,255,.015));border-top:1px solid rgba(255,255,255,.25);filter:blur(.3px)}
+.ario-v45-lamp-shade:after{content:"";position:absolute;left:15px;right:15px;bottom:-3px;height:24px;border-radius:0 0 50% 50%;background:linear-gradient(180deg,#f1d9a6 0%,#a98751 24%,#393024 72%,#17140f 100%);border:1px solid rgba(255,231,184,.62);box-shadow:0 5px 15px rgba(0,0,0,.38),0 0 18px rgba(255,217,145,.12)}
+.ario-v45-lamp-bulb{position:absolute;z-index:6;top:204px;left:50%;width:43px;height:58px;transform:translateX(-50%);border-radius:48% 48% 44% 44%/38% 38% 62% 62%;border:1px solid rgba(255,244,208,.75);background:radial-gradient(ellipse at 38% 25%,#fffef0 0%,#fff1c5 22%,#f3d58d 48%,#bd9555 74%,#5d482c 100%);box-shadow:0 0 18px 5px rgba(255,224,160,.22),inset -5px -7px 10px rgba(102,70,27,.18);transition:filter .35s,box-shadow .35s}
+.ario-v45-lamp-bulb:after{content:"";position:absolute;left:50%;top:-9px;width:18px;height:13px;transform:translateX(-50%);border-radius:4px 4px 2px 2px;background:linear-gradient(90deg,#4e5154,#c4a36a,#45484c);border:1px solid rgba(255,255,255,.25)}
+.ario-v45-lamp-pull{position:absolute;z-index:8;top:173px;left:calc(50% + clamp(145px,17vw,184px));width:3px;height:99px;border-radius:5px;background:repeating-linear-gradient(to bottom,#f3ead5 0 2px,transparent 2px 6px);filter:drop-shadow(1px 2px 3px rgba(0,0,0,.75));transform-origin:top center;transition:height .2s ease}
+.ario-v45-lamp-handle{position:absolute;z-index:9;top:264px;left:calc(50% + clamp(137px,16.5vw,176px));width:26px;height:26px;padding:0;border:1px solid rgba(255,255,255,.88);border-radius:50%;background:radial-gradient(circle at 29% 23%,#fff8e8 0 7%,#f0d08a 26%,#aa7b38 66%,#493219 100%);box-shadow:0 5px 14px rgba(0,0,0,.48),0 0 0 4px rgba(229,195,126,.13),inset 0 1px 2px rgba(255,255,255,.55);cursor:grab;touch-action:none;transition:transform .2s,box-shadow .25s}
+.ario-v45-lamp-handle:hover{box-shadow:0 7px 17px rgba(0,0,0,.5),0 0 0 6px rgba(229,195,126,.18),0 0 24px rgba(255,224,166,.2)}
+.ario-v45-lamp-handle:active{cursor:grabbing}
+.ario-v45-lamp-handle:focus-visible{outline:3px solid #a9ddff;outline-offset:5px}
+.ario-v45-lamp-beam{position:absolute;z-index:1;top:215px;left:50%;width:min(145%,760px);height:245px;transform:translateX(-50%);opacity:0;pointer-events:none;background:radial-gradient(ellipse 62% 70% at 50% 0%,rgba(255,243,201,.58) 0%,rgba(255,222,151,.36) 36%,rgba(255,202,112,.16) 67%,transparent 100%);filter:blur(13px);clip-path:ellipse(50% 50% at 50% 0%);transition:opacity .45s ease}
+.ario-v45-lamp-stage.ario-v45-lit .ario-v45-lamp-beam{opacity:1}
+.ario-v45-lamp-stage.ario-v45-lit .ario-v45-lamp-bulb{filter:brightness(1.38);box-shadow:0 0 23px 10px rgba(255,231,173,.72),0 0 72px 38px rgba(255,205,113,.34),inset -5px -7px 10px rgba(102,70,27,.12)}
+.ario-v45-lamp-stage.ario-v45-lit .ario-v45-lamp-shade{box-shadow:0 28px 48px rgba(0,0,0,.4),0 0 48px rgba(255,211,128,.22),inset 0 4px 10px rgba(255,255,255,.19),inset -12px -15px 25px rgba(0,0,0,.5)}
+.ario-v45-lamp-stage.ario-v45-pulling .ario-v45-lamp-handle{transform:translateY(24px) scale(1.1)}
+.ario-v45-lamp-stage.ario-v45-pulling .ario-v45-lamp-pull{height:122px}
+.ario-v45-reset{display:none;align-self:flex-end;position:relative;z-index:12;margin:0 0 13px;padding:10px 19px;border:1px solid rgba(255,255,255,.55);border-radius:999px;color:#fff;font-family:inherit;font-size:12px;font-weight:850;line-height:1.4;letter-spacing:.15px;cursor:pointer;background:linear-gradient(110deg,#ff4f87 0%,#ff9c52 21%,#f5d45f 41%,#52d8ac 61%,#55a7ff 81%,#b47bff 100%);background-size:220% 100%;box-shadow:0 10px 26px rgba(77,111,210,.28),inset 0 1px 0 rgba(255,255,255,.48);transition:transform .25s,filter .25s,background-position .5s}
+.ario-v45-reset:hover{transform:translateY(-2px);background-position:100% 0;filter:saturate(1.18)}
+.ario-v45-reset:focus-visible{outline:3px solid #a9d8ff;outline-offset:4px}
+.auth-wrap.ario-v45-open>.ario-v45-reset{display:inline-flex;align-items:center;gap:8px}
+#form-login .reveal{display:none!important;visibility:hidden!important;pointer-events:none!important}
+/* Remove generated cubes/shards/diamonds and reclaim their reserved blank gutters. */
+:is(.ario-v35-depth-shard,.ario-v35-depth-cube,.ario-v37-cube,.ario-v37-triangle,.ario-v37-diamond,.ario-v37-ellipse,.ario-v38-cube,.ario-v38-cube-face,.ario-v38-cube-glint,.ario-v39-cube,.ario-v39-cube-face){display:none!important}
+.ario-v39-school-class{padding-left:22px!important}
+.ario-v39-home-second-card{padding-left:24px!important}
+/* The requested A/orbit assembly is .ario-hero-orbit (not the separate V39 sphere). */
+.signature-home .signature-hero>.ario-hero-orbit{left:auto!important;right:-2.5%!important;top:50%!important;width:clamp(300px,36vw,500px)!important;max-width:52%!important;transform:translateY(-50%)!important;opacity:1!important;z-index:3!important}
+.signature-home .signature-hero>.ario-hero-orbit .ario-orbit-core{width:40%!important}
+.signature-home .signature-hero>.ario-v39-scene .ario-v39-sphere,.signature-home .signature-hero>.ario-v39-scene .ario-v39-orbit{display:none!important}
+@media(max-width:900px){body:has(.login-topbar) .auth-wrap.ario-v45-ready{max-width:620px!important;min-height:430px!important}.ario-v45-lamp-stage{min-height:430px}.ario-v45-lamp-shade{width:clamp(260px,43vw,350px);height:148px}.ario-v45-lamp-bulb{top:187px}.ario-v45-lamp-pull{top:158px;left:calc(50% + clamp(126px,18vw,158px));height:91px}.ario-v45-lamp-handle{top:242px;left:calc(50% + clamp(118px,17.5vw,150px))}.ario-v45-lamp-beam{top:198px;height:230px}.signature-home .signature-hero>.ario-hero-orbit{right:-5%!important;top:52%!important;width:clamp(245px,34vw,330px)!important;max-width:44%!important;opacity:.62!important}.signature-home .signature-hero .hero-content{max-width:68%!important}}
+@media(max-width:600px){body:has(.login-topbar) .page{gap:12px!important}.auth-wrap.ario-v45-ready{width:100%!important;min-height:370px!important}.ario-v45-lamp-stage{min-height:365px;padding-top:8px}.ario-v45-lamp-mount{height:52px;width:11px}.ario-v45-lamp-shade{top:38px;width:min(82vw,300px);height:126px}.ario-v45-lamp-bulb{top:159px;width:37px;height:49px}.ario-v45-lamp-pull{top:137px;left:calc(50% + min(36vw,125px));height:79px}.ario-v45-lamp-handle{top:209px;left:calc(50% + min(33vw,114px));width:24px;height:24px}.ario-v45-lamp-beam{top:170px;width:calc(100% + 22px);height:200px}.ario-v45-reset{align-self:center;margin-bottom:11px}.signature-home .signature-hero>.ario-hero-orbit{right:-34px!important;left:auto!important;top:8%!important;width:185px!important;max-width:none!important;opacity:.3!important}.signature-home .signature-hero .hero-content{max-width:100%!important}}
+@media(prefers-reduced-motion:reduce){.ario-v45-lamp-shade,.ario-v45-lamp-bulb,.ario-v45-lamp-pull,.ario-v45-lamp-handle,.ario-v45-lamp-beam,.ario-v45-reset{transition:none!important}}
+</style>"""
+
+ARIO_V45_JS = r"""<script id="ario-v45-pull-lamp-runtime">
+(()=>{'use strict';const d=document,w=window;const install=()=>{
+ const topbar=d.querySelector('.login-topbar'),wrap=d.querySelector('.auth-wrap'),card=wrap?.querySelector('.auth-card'),password=d.getElementById('login-password');
+ if(!topbar||!wrap||!card||wrap.dataset.arioV45Ready==='1')return;wrap.dataset.arioV45Ready='1';
+ // Remove the redundant login eye control; the lamp is the sole login reveal interaction.
+ wrap.querySelectorAll('#form-login .reveal').forEach(el=>el.remove());
+ const stage=d.createElement('div');stage.className='ario-v45-lamp-stage';stage.setAttribute('role','group');stage.setAttribute('aria-label','چراغ آویزان ورود به سامانه آریو');
+ stage.innerHTML='<span class="ario-v45-lamp-beam" aria-hidden="true"></span><span class="ario-v45-lamp-mount" aria-hidden="true"></span><div class="ario-v45-lamp-shade" aria-hidden="true"></div><span class="ario-v45-lamp-bulb" aria-hidden="true"></span><span class="ario-v45-lamp-pull" aria-hidden="true"></span><button type="button" class="ario-v45-lamp-handle" aria-label="کلید چراغ را پایین بکش تا صفحه ورود باز شود" aria-pressed="false"></button>';
+ const reset=d.createElement('button');reset.type='button';reset.className='ario-v45-reset';reset.innerHTML='<i class="fa-solid fa-rotate-left" aria-hidden="true"></i><span>بازنشانی</span>';
+ wrap.insertBefore(stage,card);wrap.insertBefore(reset,card);card.hidden=true;card.style.display='none';wrap.classList.add('ario-v45-ready');
+ const handle=stage.querySelector('.ario-v45-lamp-handle');let startY=null,pointerId=null,opened=false,dragged=false;
+ const reveal=()=>{if(opened)return;opened=true;stage.hidden=true;card.hidden=false;card.style.display='block';if(password)password.type='text';wrap.classList.add('ario-v45-open');handle.setAttribute('aria-pressed','true');const first=card.querySelector('#login-username');if(first)w.setTimeout(()=>first.focus({preventScroll:true}),160);};
+ const pull=()=>{if(opened)return;stage.classList.add('ario-v45-pulling','ario-v45-lit');w.setTimeout(reveal,260);};
+ handle.addEventListener('pointerdown',e=>{if(e.button!==undefined&&e.button!==0)return;startY=e.clientY;pointerId=e.pointerId;dragged=false;try{handle.setPointerCapture(pointerId)}catch(_){}});
+ handle.addEventListener('pointermove',e=>{if(startY===null||e.pointerId!==pointerId)return;if(e.clientY-startY>2){dragged=true;stage.classList.add('ario-v45-pulling')}});
+ const finish=e=>{if(startY===null||e.pointerId!==pointerId)return;const delta=e.clientY-startY;startY=null;pointerId=null;if(delta>2||!dragged)pull();else stage.classList.remove('ario-v45-pulling');};
+ handle.addEventListener('pointerup',finish);handle.addEventListener('pointercancel',()=>{startY=null;pointerId=null;stage.classList.remove('ario-v45-pulling')});
+ handle.addEventListener('click',e=>{if(e.detail===0)pull();e.preventDefault()});
+ reset.addEventListener('click',()=>{opened=false;wrap.classList.remove('ario-v45-open');card.hidden=true;card.style.display='none';if(password)password.type='password';stage.hidden=false;stage.classList.remove('ario-v45-lit','ario-v45-pulling');handle.setAttribute('aria-pressed','false');});
+};if(d.readyState==='loading')d.addEventListener('DOMContentLoaded',install,{once:true});else install();})();
+</script>"""
+
+@app.after_request
+def _ario_v45_visual_response(response):
+    """Inject one authoritative V45 login implementation and the corrected home orbit."""
+    try:
+        if response.is_streamed or response.status_code >= 400 or 'text/html' not in (response.content_type or '').lower():
+            return response
+        if request.path.startswith('/api/') or request.path.startswith('/static/'):
+            return response
+        html=response.get_data(as_text=True)
+        if not html or '</body>' not in html or 'ario-v45-pull-lamp-runtime' in html:
+            return response
+        if '</head>' in html:
+            html=html.replace('</head>',ARIO_V45_CSS+'</head>',1)
+        if 'login-topbar' in html and 'auth-wrap' in html:
+            html=html.replace('</body>',ARIO_V45_JS+'</body>',1)
+        response.set_data(html)
+    except Exception:
+        pass
+    return response
+
+# V45 verification notes: the login card is hidden until the pull handle is
+# activated; the intro panel remains intact; reset returns to the lamp state.
+
+
+# ============================================================================
+# ARIO V47 — floor-standing lamp, clean login stage, remove decorative spheres
+# The intro column is intentionally left completely untouched.
+# ============================================================================
+ARIO_V46_CSS = r"""<style id="ario-v47-final-visual-css">
+/* Login: preserve .intro exactly; make the right column a clean lamp stage. */
+body:has(.login-topbar) .page{align-items:center!important;grid-template-columns:minmax(0,1fr) minmax(0,1fr)!important;gap:clamp(24px,4vw,64px)!important}
+body:has(.login-topbar) .page>.intro{order:0!important;grid-column:1!important;grid-row:1!important;min-width:0!important}
+body:has(.login-topbar) .page>.auth-wrap.ario-v46-ready{order:0!important;grid-column:2!important;grid-row:1!important;justify-self:stretch!important;align-self:center!important;width:100%!important;max-width:560px!important;min-width:0!important;min-height:480px!important;height:auto!important;margin:0!important;padding:0!important;display:flex!important;flex-direction:column!important;align-items:center!important;justify-content:flex-start!important;gap:0!important;position:relative!important;overflow:visible!important;background:transparent!important;border:0!important;border-radius:0!important;box-shadow:none!important;backdrop-filter:none!important;-webkit-backdrop-filter:none!important;isolation:isolate!important;animation:none!important}
+body:has(.login-topbar) .page>.auth-wrap.ario-v46-ready:before,body:has(.login-topbar) .page>.auth-wrap.ario-v46-ready:after{content:none!important;display:none!important}
+body:has(.login-topbar) .auth-wrap.ario-v46-ready>.auth-card{display:none!important;visibility:hidden!important}
+body:has(.login-topbar) .auth-wrap.ario-v46-open>.auth-card{display:block!important;visibility:visible!important;width:100%!important;max-width:100%!important;min-width:0!important}
+body:has(.login-topbar) .auth-wrap.ario-v46-open{min-height:0!important;height:auto!important}
+.ario-v46-lamp-stage{position:relative!important;display:block!important;width:100%!important;max-width:550px!important;min-height:475px!important;height:475px!important;margin:0 auto!important;padding:0!important;overflow:visible!important;background:transparent!important;border:0!important;box-shadow:none!important;isolation:isolate!important;touch-action:pan-y}
+.ario-v46-lamp-stage[hidden]{display:none!important}
+.ario-v46-mount{position:absolute;z-index:3;top:0;left:50%;width:13px;height:83px;transform:translateX(-50%);border-radius:12px;background:linear-gradient(90deg,#030509,#626a76 25%,#161b23 52%,#030509 100%);box-shadow:0 4px 12px #0008,inset 1px 0 #ffffff55}
+.ario-v46-shade{position:absolute;z-index:5;top:61px;left:50%;width:clamp(300px,39vw,410px);height:174px;transform:translateX(-50%);border-radius:52% 52% 17% 17%/72% 72% 20% 20%;background:linear-gradient(145deg,#69727f 0%,#303844 14%,#111720 43%,#05080d 73%,#252d38 91%,#78808b 100%);border:1px solid #ffffff66;box-shadow:0 27px 46px #0008,inset 0 5px 12px #ffffff2b,inset -13px -16px 25px #0009}
+.ario-v46-shade:before{content:"";position:absolute;left:10%;right:10%;top:13px;height:44px;border-radius:50%;background:linear-gradient(180deg,#ffffff42,#ffffff03);border-top:1px solid #ffffff55}
+.ario-v46-rim{position:absolute;z-index:6;left:calc(50% - clamp(150px,19.5vw,205px));top:224px;width:clamp(300px,39vw,410px);height:17px;border-radius:4px 4px 50% 50%;background:linear-gradient(180deg,#fff0c8,#c29a5b 45%,#51402a);border:1px solid #ffedc4aa;box-shadow:0 5px 14px #0007,0 0 23px #ffda9630}
+.ario-v46-bulb{position:absolute;z-index:7;left:50%;top:229px;width:47px;height:62px;transform:translateX(-50%);border-radius:48% 48% 46% 46%/38% 38% 62% 62%;background:radial-gradient(ellipse at 36% 23%,#fff 0%,#fff3cc 22%,#f2d28b 52%,#b98c4d 78%,#594126 100%);border:1px solid #fff0c9;box-shadow:0 0 18px 5px #ffe5ae55,inset -5px -7px 10px #65451e33;transition:filter .35s,box-shadow .35s}
+.ario-v46-bulb:before{content:"";position:absolute;top:-10px;left:50%;width:18px;height:13px;transform:translateX(-50%);border-radius:4px;background:linear-gradient(90deg,#46494d,#d3b47d,#44474b);border:1px solid #ffffff55}
+.ario-v46-cord{position:absolute;z-index:8;top:202px;left:calc(50% + clamp(151px,18vw,192px));height:107px;width:3px;border-radius:4px;background:repeating-linear-gradient(to bottom,#f6ebd5 0 2px,transparent 2px 6px);filter:drop-shadow(1px 2px 3px #000b);transform-origin:top center;transition:height .2s}
+.ario-v46-pull{position:absolute;z-index:9;top:302px;left:calc(50% + clamp(142px,17.4vw,184px));width:27px;height:27px;border:1px solid #fff;border-radius:50%;padding:0;background:radial-gradient(circle at 29% 22%,#fff9e9 0 7%,#f1d28e 28%,#a87b3e 68%,#49321b 100%);box-shadow:0 5px 14px #0008,0 0 0 4px #e5c37e22,inset 0 1px 2px #fff9;cursor:grab;touch-action:none;transition:transform .2s,box-shadow .25s}
+.ario-v46-pull:hover{box-shadow:0 7px 17px #0009,0 0 0 6px #e5c37e33,0 0 24px #ffe0a644}
+.ario-v46-pull:focus-visible{outline:3px solid #a9ddff;outline-offset:5px}
+.ario-v46-beam{position:absolute;z-index:1;top:223px;left:50%;width:min(145%,760px);height:255px;transform:translateX(-50%);opacity:0;pointer-events:none;background:radial-gradient(ellipse 62% 70% at 50% 0%,#fff3c995 0%,#ffde975c 36%,#ffca7029 67%,transparent 100%);filter:blur(13px);clip-path:ellipse(50% 50% at 50% 0%);transition:opacity .45s}
+.ario-v46-lamp-stage.ario-v46-lit .ario-v46-beam{opacity:1}
+.ario-v46-lamp-stage.ario-v46-lit .ario-v46-bulb{filter:brightness(1.5);box-shadow:0 0 24px 10px #ffe7adbb,0 0 74px 38px #ffcd7157}
+.ario-v46-lamp-stage.ario-v46-lit .ario-v46-shade{box-shadow:0 27px 46px #0007,0 0 48px #ffd38038,inset 0 5px 12px #ffffff2b,inset -13px -16px 25px #0009}
+.ario-v46-lamp-stage.ario-v46-pulling .ario-v46-pull{transform:translateY(23px) scale(1.1)}
+.ario-v46-lamp-stage.ario-v46-pulling .ario-v46-cord{height:130px}
+.ario-v46-reset{display:none;align-self:flex-end;position:relative;z-index:12;margin:0 0 14px;padding:10px 20px;border:1px solid #ffffff88;border-radius:999px;color:#fff;font-family:inherit;font-size:12px;font-weight:850;line-height:1.4;cursor:pointer;background:linear-gradient(110deg,#ff4f87,#ff9c52 21%,#f5d45f 41%,#52d8ac 61%,#55a7ff 81%,#b47bff);background-size:220% 100%;box-shadow:0 10px 26px #4d6fd247,inset 0 1px #ffffff88;transition:transform .25s,filter .25s,background-position .5s}
+.ario-v46-reset:hover{transform:translateY(-2px);background-position:100% 0;filter:saturate(1.18)}
+.auth-wrap.ario-v46-open>.ario-v46-reset{display:inline-flex;align-items:center;gap:8px}
+#form-login .reveal{display:none!important;visibility:hidden!important;pointer-events:none!important}
+/* Home: move the existing A + two animated orbital rings into the halo's focal center. */
+.signature-home .signature-hero>.ario-hero-orbit{left:auto!important;right:7%!important;top:50%!important;bottom:auto!important;width:clamp(310px,36vw,480px)!important;max-width:47%!important;transform:translateY(-50%)!important;opacity:1!important;z-index:3!important;filter:drop-shadow(0 24px 60px #0006)!important}
+.signature-home .signature-hero>.ario-hero-orbit .ario-orbit-core{width:43%!important}
+.signature-home .signature-hero>.ario-v39-scene{display:none!important}
+/* Remove only decorative cube geometry; preserve all real cards and content. */
+:is(.ario-v35-depth-shard,.ario-v35-depth-cube,.ario-v37-cube,.ario-v37-triangle,.ario-v37-diamond,.ario-v37-ellipse,.ario-v38-cube,.ario-v38-cube-face,.ario-v38-cube-glint,.ario-v39-cube,.ario-v39-cube-face){display:none!important}
+.ario-v39-school-class,.ario-v39-home-second-card{padding-left:22px!important}
+@media(max-width:900px){body:has(.login-topbar) .page{grid-template-columns:minmax(0,1fr)!important;gap:20px!important}.page>.intro{grid-column:1!important;grid-row:1!important}.page>.auth-wrap.ario-v46-ready{grid-column:1!important;grid-row:2!important;max-width:590px!important;min-height:450px!important;margin:0 auto!important}.ario-v46-lamp-stage{height:445px;min-height:445px}.ario-v46-shade{width:clamp(280px,52vw,370px);height:155px}.ario-v46-rim{top:207px;width:clamp(280px,52vw,370px);left:calc(50% - clamp(140px,26vw,185px))}.ario-v46-bulb{top:212px}.ario-v46-cord{top:185px;left:calc(50% + clamp(140px,25vw,174px));height:94px}.ario-v46-pull{top:273px;left:calc(50% + clamp(132px,24vw,166px))}.ario-v46-beam{top:205px;height:230px}.signature-home .signature-hero>.ario-hero-orbit{right:4%!important;top:50%!important;width:clamp(250px,38vw,350px)!important;max-width:43%!important;opacity:.9!important}.signature-home .signature-hero .hero-content{max-width:62%!important}}
+@media(max-width:600px){body:has(.login-topbar) .page{gap:10px!important}.page>.intro{grid-row:1!important}.page>.auth-wrap.ario-v46-ready{grid-row:2!important;width:calc(100% - 12px)!important;min-height:365px!important}.ario-v46-lamp-stage{height:365px;min-height:365px}.ario-v46-mount{height:55px;width:11px}.ario-v46-shade{top:39px;width:min(82vw,305px);height:126px}.ario-v46-rim{top:161px;width:min(82vw,305px);left:calc(50% - min(41vw,152.5px));height:14px}.ario-v46-bulb{top:166px;width:39px;height:51px}.ario-v46-cord{top:146px;left:calc(50% + min(35vw,125px));height:79px}.ario-v46-pull{top:220px;left:calc(50% + min(32vw,115px));width:24px;height:24px}.ario-v46-beam{top:165px;width:calc(100% + 20px);height:195px}.ario-v46-reset{align-self:center;margin-bottom:11px}.signature-home .signature-hero>.ario-hero-orbit{right:2%!important;left:auto!important;top:52%!important;width:min(52vw,205px)!important;max-width:none!important;opacity:.76!important}.signature-home .signature-hero .hero-content{max-width:100%!important;padding-bottom:190px!important}}
+@media(prefers-reduced-motion:reduce){.ario-v46-shade,.ario-v46-bulb,.ario-v46-cord,.ario-v46-pull,.ario-v46-beam,.ario-v46-reset{transition:none!important}}
+
+/* V47: floor-standing lamp support with a premium weighted base. */
+body:has(.login-topbar) .page>.auth-wrap.ario-v46-ready{background:transparent!important;background-color:transparent!important;border:0!important;outline:0!important;box-shadow:none!important}
+.ario-v46-lamp-stage{height:555px!important;min-height:555px!important}
+.ario-v46-mount{top:205px!important;left:calc(50% - 184px)!important;width:13px!important;height:292px!important;z-index:2!important;border-radius:10px!important;transform:rotate(-1deg)!important;background:linear-gradient(90deg,#02050a 0%,#7b8490 22%,#242c37 48%,#080c12 76%,#69727e 100%)!important;box-shadow:2px 0 10px #0009,inset 1px 0 2px #ffffff66!important}
+.ario-v46-lamp-stage:before{content:"";position:absolute;z-index:2;left:calc(50% - 224px);bottom:13px;width:92px;height:22px;border-radius:50% 50% 42% 42%;background:linear-gradient(180deg,#aeb7c2 0%,#515b68 22%,#171e28 55%,#05080d 84%,#69727e 100%);border:1px solid #aeb8c555;box-shadow:0 9px 18px #0009,inset 0 2px 4px #ffffff55,0 2px 0 #03060b}
+.ario-v46-lamp-stage:after{content:"";position:absolute;z-index:3;left:calc(50% - 190px);bottom:32px;width:25px;height:13px;border-radius:50% 50% 3px 3px;background:linear-gradient(180deg,#87919d,#222a35 55%,#05080d);box-shadow:0 2px 5px #0009}
+.ario-v46-shade{z-index:5!important}
+.ario-v46-rim,.ario-v46-bulb,.ario-v46-cord,.ario-v46-pull{z-index:7!important}
+/* Remove the site's decorative spheres and orbital globes pending the next design direction. */
+:is(.ario-hero-orbit,.ario-orbit-core,.ario-orbit-ring,.ario-v39-sphere,.ario-v39-orbit,.ario-v39-home .ario-v39-sphere,.ario-v39-home .ario-v39-orbit,.ario-v39-school-hero .ario-v39-sphere,.ario-v39-school-tools .ario-v39-sphere,.ario-v39-library .ario-v39-sphere,.ario-v39-library .ario-v39-orbit,.ario-v39-scene .ario-v39-sphere,.ario-v39-scene .ario-v39-orbit){display:none!important;visibility:hidden!important;opacity:0!important;pointer-events:none!important}
+@media(max-width:900px){body:has(.login-topbar) .page{display:flex!important;flex-direction:column!important;align-items:stretch!important;width:100%!important;max-width:100%!important}.page>.intro{order:1!important;width:100%!important;box-sizing:border-box!important}.page>.auth-wrap.ario-v46-ready{order:2!important;width:100%!important;max-width:590px!important;min-height:515px!important;margin:0 auto!important;box-sizing:border-box!important}.ario-v46-lamp-stage{height:515px!important;min-height:515px!important}.ario-v46-mount{top:195px!important;left:calc(50% - 164px)!important;height:278px!important}.ario-v46-lamp-stage:before{left:calc(50% - 204px);bottom:10px}.ario-v46-lamp-stage:after{left:calc(50% - 170px);bottom:29px}}
+@media(max-width:600px){body:has(.login-topbar) .page{gap:12px!important;padding-inline:12px!important;box-sizing:border-box!important}.page>.intro{width:100%!important;margin:0!important}.page>.auth-wrap.ario-v46-ready{width:100%!important;min-height:425px!important;margin:0 auto!important}.ario-v46-lamp-stage{height:425px!important;min-height:425px!important}.ario-v46-mount{top:157px!important;left:calc(50% - min(37vw,135px))!important;height:235px!important;width:10px!important}.ario-v46-lamp-stage:before{left:calc(50% - min(48vw,170px));bottom:8px;width:78px;height:18px}.ario-v46-lamp-stage:after{left:calc(50% - min(39vw,140px));bottom:24px;width:22px;height:11px}}
+
+</style>"""
+
+ARIO_V46_JS = r"""<script id="ario-v45-pull-lamp-runtime">
+(()=>{'use strict';const d=document,w=window;const install=()=>{
+ const topbar=d.querySelector('.login-topbar'),page=d.querySelector('main.page'),intro=page?.querySelector(':scope > .intro'),wrap=page?.querySelector(':scope > .auth-wrap'),card=wrap?.querySelector(':scope > .auth-card'),password=d.getElementById('login-password');
+ if(!topbar||!page||!intro||!wrap||!card||wrap.dataset.arioV46Ready==='1')return;wrap.dataset.arioV46Ready='1';
+ // Only the login eye is removed. The intro column and all its text remain unchanged.
+ wrap.querySelectorAll('#form-login .reveal').forEach(el=>el.remove());
+ const stage=d.createElement('div');stage.className='ario-v46-lamp-stage';stage.setAttribute('role','group');stage.setAttribute('aria-label','چراغ آویزان ورود به سامانه آریو');
+ stage.innerHTML='<span class="ario-v46-beam" aria-hidden="true"></span><span class="ario-v46-mount" aria-hidden="true"></span><div class="ario-v46-shade" aria-hidden="true"></div><span class="ario-v46-rim" aria-hidden="true"></span><span class="ario-v46-bulb" aria-hidden="true"></span><span class="ario-v46-cord" aria-hidden="true"></span><button type="button" class="ario-v46-pull" aria-label="کلید چراغ را پایین بکش تا فرم ورود باز شود" aria-pressed="false"></button>';
+ const reset=d.createElement('button');reset.type='button';reset.className='ario-v46-reset';reset.innerHTML='<span aria-hidden="true">↻</span><span>بازنشانی</span>';
+ wrap.insertBefore(stage,card);wrap.insertBefore(reset,card);card.hidden=true;card.style.setProperty('display','none','important');wrap.classList.add('ario-v46-ready');
+ const handle=stage.querySelector('.ario-v46-pull');let startY=null,pointerId=null,opened=false;
+ const reveal=()=>{if(opened)return;opened=true;stage.hidden=true;card.hidden=false;card.style.removeProperty('display');wrap.classList.add('ario-v46-open');if(password)password.type='password';const first=card.querySelector('#login-username');if(first)w.setTimeout(()=>first.focus({preventScroll:true}),180);};
+ const pull=()=>{if(opened)return;stage.classList.add('ario-v46-pulling','ario-v46-lit');handle.setAttribute('aria-pressed','true');w.setTimeout(reveal,430);};
+ handle.addEventListener('pointerdown',e=>{if(e.button!==undefined&&e.button!==0)return;startY=e.clientY;pointerId=e.pointerId;try{handle.setPointerCapture(pointerId)}catch(_){}});
+ handle.addEventListener('pointermove',e=>{if(startY===null||e.pointerId!==pointerId)return;if(e.clientY-startY>1)stage.classList.add('ario-v46-pulling')});
+ const finish=e=>{if(startY===null||e.pointerId!==pointerId)return;const delta=e.clientY-startY;startY=null;pointerId=null;if(delta>1||delta<=1)pull()};
+ handle.addEventListener('pointerup',finish);handle.addEventListener('pointercancel',()=>{startY=null;pointerId=null;stage.classList.remove('ario-v46-pulling')});
+ handle.addEventListener('click',e=>{if(e.detail===0)pull();e.preventDefault()});
+ reset.addEventListener('click',()=>{opened=false;wrap.classList.remove('ario-v46-open');card.hidden=true;card.style.setProperty('display','none','important');stage.hidden=false;stage.classList.remove('ario-v46-lit','ario-v46-pulling');handle.setAttribute('aria-pressed','false');});
+};if(d.readyState==='loading')d.addEventListener('DOMContentLoaded',install,{once:true});else install();})();
+</script>"""
+
+@app.after_request
+def _ario_v46_final_response(response):
+    """Last-mile V47 patch; marker prevents older V45 injector from running again."""
+    try:
+        if response.is_streamed or response.status_code >= 400 or 'text/html' not in (response.content_type or '').lower():
+            return response
+        if request.path.startswith(('/api/','/static/')):
+            return response
+        html=response.get_data(as_text=True)
+        if not html or '</body>' not in html or 'ario-v45-pull-lamp-runtime' in html:
+            return response
+        if 'login-topbar' in html and 'class="auth-wrap"' in html:
+            html=html.replace('</body>',ARIO_V46_CSS+ARIO_V46_JS+'</body>',1)
+        else:
+            html=html.replace('</body>',ARIO_V46_CSS+'</body>',1)
+        response.set_data(html)
+    except Exception:
+        pass
+    return response
+
+
+
+# ============================================================================
+# ARIO V48 — lamp-only first screen, real pull interaction, global decor cleanup
+# This is a structural replacement for the accumulated V44-V47 login injectors.
+# ============================================================================
+ARIO_V48_CSS = r"""<style id="ario-v48-clean-login-and-effects">
+/* First visit: only the lamp is visible; intro and authentication appear after pull. */
+body:has(.login-topbar) main.page.ario-v48-lamp-only{display:grid!important;grid-template-columns:minmax(0,1fr)!important;justify-items:center!important;align-items:center!important;min-height:calc(100vh - 110px)!important;gap:0!important;padding:24px clamp(14px,4vw,48px)!important;}
+body:has(.login-topbar) main.page.ario-v48-lamp-only>.intro{display:none!important;}
+body:has(.login-topbar) main.page.ario-v48-lamp-only>.auth-wrap{grid-column:1!important;grid-row:1!important;justify-self:center!important;align-self:center!important;width:min(100%,620px)!important;max-width:620px!important;min-height:570px!important;margin:0!important;padding:0!important;display:flex!important;align-items:center!important;justify-content:center!important;background:transparent!important;border:0!important;box-shadow:none!important;backdrop-filter:none!important;animation:none!important;}
+body:has(.login-topbar) .auth-wrap.ario-v48-ready:before,body:has(.login-topbar) .auth-wrap.ario-v48-ready:after{content:none!important;display:none!important;}
+body:has(.login-topbar) .auth-wrap.ario-v48-ready>.auth-card{display:none!important;visibility:hidden!important;}
+body:has(.login-topbar) .auth-wrap.ario-v48-open>.auth-card{display:block!important;visibility:visible!important;width:100%!important;max-width:100%!important;min-width:0!important;}
+body:has(.login-topbar) main.page.ario-v48-revealed{grid-template-columns:minmax(0,1fr) minmax(0,1fr)!important;align-items:center!important;gap:clamp(22px,4vw,62px)!important;min-height:calc(100vh - 110px)!important;}
+body:has(.login-topbar) main.page.ario-v48-revealed>.intro{display:block!important;grid-column:1!important;grid-row:1!important;min-width:0!important;}
+body:has(.login-topbar) main.page.ario-v48-revealed>.auth-wrap{grid-column:2!important;grid-row:1!important;justify-self:stretch!important;align-self:center!important;width:100%!important;max-width:560px!important;min-height:0!important;margin:0!important;padding:0!important;display:flex!important;flex-direction:column!important;align-items:stretch!important;justify-content:center!important;background:transparent!important;border:0!important;box-shadow:none!important;backdrop-filter:none!important;}
+body:has(.login-topbar) .auth-wrap.ario-v48-open{height:auto!important;min-height:0!important;}
+.ario-v48-stage{position:relative!important;width:min(100%,590px)!important;height:560px!important;min-height:560px!important;margin:0 auto!important;overflow:visible!important;isolation:isolate!important;touch-action:pan-y!important;background:transparent!important;border:0!important;box-shadow:none!important;}
+.ario-v48-stage[hidden]{display:none!important;}
+/* Elegant domed shade with a visible warm inner bulb. */
+.ario-v48-dome{position:absolute;z-index:5;top:55px;left:50%;width:clamp(290px,43vw,410px);height:185px;transform:translateX(-50%);border-radius:52% 52% 18% 18%/72% 72% 22% 22%;background:linear-gradient(145deg,#707986 0%,#3b4552 13%,#171e28 42%,#070b12 73%,#252e3a 91%,#87909b 100%);border:1px solid #ffffff70;box-shadow:0 30px 48px #0009,inset 0 5px 13px #ffffff30,inset -14px -17px 27px #000b;}
+.ario-v48-dome:before{content:"";position:absolute;left:9%;right:9%;top:12px;height:48px;border-radius:50%;background:linear-gradient(180deg,#ffffff4d,#ffffff05);border-top:1px solid #ffffff55;}
+.ario-v48-rim{position:absolute;z-index:7;left:50%;top:218px;width:clamp(290px,43vw,410px);height:18px;transform:translateX(-50%);border-radius:4px 4px 50% 50%;background:linear-gradient(180deg,#fff2d0,#c59b5c 45%,#51402b);border:1px solid #ffedc4bb;box-shadow:0 5px 14px #0008,0 0 18px #ffda9633;}
+.ario-v48-bulb{position:absolute;z-index:8;left:50%;top:225px;width:48px;height:64px;transform:translateX(-50%);border-radius:48% 48% 46% 46%/38% 38% 62% 62%;background:radial-gradient(ellipse at 36% 23%,#fff 0%,#fff4d4 22%,#f4d48f 52%,#b98c4d 78%,#594126 100%);border:1px solid #fff0c9;box-shadow:0 0 19px 5px #ffe5ae66,inset -5px -7px 10px #65451e33;}
+.ario-v48-bulb:before{content:"";position:absolute;top:-10px;left:50%;width:18px;height:13px;transform:translateX(-50%);border-radius:4px;background:linear-gradient(90deg,#46494d,#d3b47d,#44474b);border:1px solid #ffffff66;}
+/* Pole is physically aligned to its weighted floor base, offset to the rear edge of the shade. */
+.ario-v48-pole{position:absolute;z-index:3;left:calc(50% - 174px);top:202px;width:14px;height:310px;border-radius:10px;background:linear-gradient(90deg,#05080d 0%,#8b95a1 20%,#303946 48%,#080d14 78%,#7b8490 100%);border:1px solid #aab4c055;box-shadow:2px 0 11px #0009,inset 1px 0 2px #ffffff77;}
+.ario-v48-pole:before{content:"";position:absolute;top:0;left:-7px;width:26px;height:17px;border-radius:50%;background:linear-gradient(180deg,#9da7b3,#343d49 55%,#0b1018);box-shadow:0 2px 5px #0009;}
+.ario-v48-base{position:absolute;z-index:4;left:calc(50% - 217px);bottom:16px;width:100px;height:25px;border-radius:50% 50% 42% 42%;background:linear-gradient(180deg,#c0c8d1 0%,#66717e 18%,#252e39 55%,#070b11 88%,#87909b 100%);border:1px solid #aeb8c577;box-shadow:0 10px 19px #000a,inset 0 2px 4px #ffffff66,0 2px 0 #03060b;}
+.ario-v48-base:after{content:"";position:absolute;left:50%;top:-10px;width:28px;height:12px;transform:translateX(-50%);border-radius:50% 50% 3px 3px;background:linear-gradient(180deg,#aab4c0,#313a46 58%,#070b11);box-shadow:0 2px 5px #0009;}
+/* The cord hangs from the outer rim, never across the dome. */
+.ario-v48-cord{position:absolute;z-index:9;top:201px;left:calc(50% + 170px);height:100px;width:3px;border-radius:4px;background:repeating-linear-gradient(to bottom,#f7ead0 0 2px,transparent 2px 6px);filter:drop-shadow(1px 2px 3px #000b);transform-origin:top center;}
+.ario-v48-pull{position:absolute;z-index:10;top:293px;left:calc(50% + 159px);width:27px;height:31px;border:1px solid #fff2d5;border-radius:45% 45% 48% 48%;padding:0;background:radial-gradient(ellipse at 29% 20%,#fff9e9 0 7%,#f1d28e 28%,#a87b3e 68%,#49321b 100%);box-shadow:0 5px 14px #0009,0 0 0 4px #e5c37e22,inset 0 1px 2px #fff9;cursor:grab;touch-action:none;user-select:none;}
+.ario-v48-pull:after{content:"";position:absolute;left:50%;top:5px;width:5px;height:5px;transform:translateX(-50%);border-radius:50%;background:#fff6d8;}
+.ario-v48-pull:active{cursor:grabbing;}
+.ario-v48-beam{position:absolute;z-index:1;left:50%;top:220px;width:min(150%,780px);height:270px;transform:translateX(-50%);opacity:0;pointer-events:none;background:radial-gradient(ellipse 62% 70% at 50% 0%,#fff3c99c 0%,#ffde975c 36%,#ffca7029 67%,transparent 100%);filter:blur(13px);clip-path:ellipse(50% 50% at 50% 0%);transition:opacity .35s;}
+.ario-v48-stage.ario-v48-lit .ario-v48-beam{opacity:1;}
+.ario-v48-stage.ario-v48-lit .ario-v48-bulb{filter:brightness(1.55);box-shadow:0 0 27px 11px #ffe7adcc,0 0 80px 42px #ffcd715c;}
+.ario-v48-reset{display:none;align-self:flex-end;position:relative;z-index:12;margin:0 0 14px;padding:10px 20px;border:1px solid #ffffff88;border-radius:999px;color:#fff;font-family:inherit;font-size:12px;font-weight:850;cursor:pointer;background:linear-gradient(110deg,#ff4f87,#ff9c52 21%,#f5d45f 41%,#52d8ac 61%,#55a7ff 81%,#b47bff);background-size:220% 100%;box-shadow:0 10px 26px #4d6fd247,inset 0 1px #ffffff88;}
+.auth-wrap.ario-v48-open>.ario-v48-reset{display:inline-flex;align-items:center;gap:8px;}
+#form-login .reveal{display:none!important;}
+/* Keep the previously requested atmospheric backdrop quiet, without hiding functional graphics or card effects. */
+#ario-v22-atmosphere{display:none!important;visibility:hidden!important;}
+/* V49 restores the original magnetic/3D card interactions; transforms move cards gently and never compress them. */
+.ario-v22-tilt-ready{transform-origin:center!important;}
+/* Keep the layout calm while preserving functional controls and content cards. */
+@media(max-width:900px){body:has(.login-topbar) main.page.ario-v48-revealed{display:flex!important;flex-direction:column!important;align-items:stretch!important;gap:22px!important;}body:has(.login-topbar) main.page.ario-v48-revealed>.intro{order:1!important;width:100%!important;}body:has(.login-topbar) main.page.ario-v48-revealed>.auth-wrap{order:2!important;width:100%!important;max-width:620px!important;margin:0 auto!important;}body:has(.login-topbar) main.page.ario-v48-lamp-only{display:flex!important;align-items:center!important;justify-content:center!important;min-height:calc(100vh - 100px)!important;}body:has(.login-topbar) main.page.ario-v48-lamp-only>.auth-wrap{width:100%!important;max-width:590px!important;min-height:555px!important;}}
+@media(max-width:600px){.ario-v48-stage{height:475px!important;min-height:475px!important;width:100%!important;}.ario-v48-dome{top:43px;width:min(82vw,315px);height:142px;}.ario-v48-rim{top:178px;width:min(82vw,315px);height:15px;}.ario-v48-bulb{top:184px;width:40px;height:53px;}.ario-v48-pole{left:calc(50% - min(37vw,132px));top:166px;height:272px;width:11px;}.ario-v48-base{left:calc(50% - min(46.5vw,164.5px));bottom:12px;width:78px;height:20px;}.ario-v48-cord{top:164px;left:calc(50% + min(35vw,127px));height:86px;}.ario-v48-pull{top:241px;left:calc(50% + min(32vw,116px));width:24px;height:27px;}.ario-v48-beam{top:180px;height:220px;}.ario-v48-reset{align-self:center;}.ario-v48-stage.ario-v48-dragging .ario-v48-pull{transform:translateY(0);}}
+@media(prefers-reduced-motion:reduce){.ario-v48-beam{transition:none!important;}}
+</style>"""
+
+ARIO_V48_JS = r"""<script id="ario-v48-real-pull-runtime">
+(()=>{'use strict';const d=document,w=window;function install(){
+ const topbar=d.querySelector('.login-topbar'),page=d.querySelector('main.page'),intro=page?.querySelector(':scope > .intro'),wrap=page?.querySelector(':scope > .auth-wrap'),card=wrap?.querySelector(':scope > .auth-card');
+ if(!topbar||!page||!intro||!wrap||!card||wrap.dataset.arioV48Ready==='1')return;wrap.dataset.arioV48Ready='1';
+ page.classList.add('ario-v48-lamp-only');wrap.querySelectorAll('#form-login .reveal').forEach(el=>el.remove());
+ const stage=d.createElement('div');stage.className='ario-v48-stage';stage.setAttribute('role','group');stage.setAttribute('aria-label','چراغ ایستاده ورود به آریو');
+ stage.innerHTML='<span class="ario-v48-beam" aria-hidden="true"></span><span class="ario-v48-pole" aria-hidden="true"></span><span class="ario-v48-base" aria-hidden="true"></span><div class="ario-v48-dome" aria-hidden="true"></div><span class="ario-v48-rim" aria-hidden="true"></span><span class="ario-v48-bulb" aria-hidden="true"></span><span class="ario-v48-cord" aria-hidden="true"></span><button type="button" class="ario-v48-pull" aria-label="کلید چراغ را بگیر و به پایین بکش" aria-pressed="false"></button>';
+ const reset=d.createElement('button');reset.type='button';reset.className='ario-v48-reset';reset.innerHTML='<span aria-hidden="true">↻</span><span>بازنشانی</span>';
+ wrap.insertBefore(stage,card);wrap.insertBefore(reset,card);card.hidden=true;card.style.setProperty('display','none','important');wrap.classList.add('ario-v48-ready');
+ const handle=stage.querySelector('.ario-v48-pull'),cord=stage.querySelector('.ario-v48-cord');let pointer=null,startY=0,delta=0,opened=false,done=false;
+ const resetDrag=()=>{pointer=null;delta=0;stage.classList.remove('ario-v48-dragging');handle.style.transform='';cord.style.height='100px';};
+ const reveal=()=>{if(opened)return;opened=true;stage.hidden=true;card.hidden=false;card.style.removeProperty('display');wrap.classList.add('ario-v48-open');page.classList.remove('ario-v48-lamp-only');page.classList.add('ario-v48-revealed');const first=card.querySelector('#login-username');if(first)w.setTimeout(()=>first.focus({preventScroll:true}),180);};
+ const pull=()=>{if(opened||done)return;done=true;stage.classList.add('ario-v48-lit');handle.setAttribute('aria-pressed','true');w.setTimeout(reveal,520);};
+ handle.addEventListener('pointerdown',e=>{if(opened||done)return;if(e.button!==undefined&&e.button!==0)return;pointer=e.pointerId;startY=e.clientY;delta=0;try{handle.setPointerCapture(pointer)}catch(_){}e.preventDefault();});
+ handle.addEventListener('pointermove',e=>{if(pointer!==e.pointerId)return;delta=Math.max(0,Math.min(105,e.clientY-startY));stage.classList.add('ario-v48-dragging');handle.style.transform=`translateY(${delta}px) scale(1.06)`;cord.style.height=(100+delta)+'px';});
+ const finish=e=>{if(pointer!==e.pointerId)return;const amount=delta;resetDrag();if(amount>=24)pull();};
+ handle.addEventListener('pointerup',finish);handle.addEventListener('pointercancel',e=>{if(pointer===e.pointerId)resetDrag();});
+ handle.addEventListener('click',e=>{e.preventDefault();if(!opened&&!done)pull();});
+ reset.addEventListener('click',()=>{opened=false;done=false;wrap.classList.remove('ario-v48-open');card.hidden=true;card.style.setProperty('display','none','important');stage.hidden=false;stage.classList.remove('ario-v48-lit');handle.setAttribute('aria-pressed','false');page.classList.remove('ario-v48-revealed');page.classList.add('ario-v48-lamp-only');resetDrag();});
+ }
+ if(d.readyState==='loading')d.addEventListener('DOMContentLoaded',install,{once:true});else install();
+})();
+</script>"""
+
+@app.after_request
+def _ario_v48_clean_first_screen(response):
+    """Install V48 as the single active login renderer and suppress older injectors."""
+    try:
+        if response.is_streamed or response.status_code >= 400 or 'text/html' not in (response.content_type or '').lower():
+            return response
+        if request.path.startswith(('/api/','/static/')):
+            return response
+        html=response.get_data(as_text=True)
+        if not html or '</body>' not in html or 'ario-v48-real-pull-runtime' in html:
+            return response
+        # This legacy marker intentionally short-circuits V47 and earlier response injectors.
+        legacy=' '.join(['ario-v45-pull-lamp-runtime','ario-v44-pull-lamp-runtime','ario-v42-lamp-runtime','ario-v40-lamp-runtime','ario-v39-composition-runtime','ario-v38-refined-runtime','ario-v37-shape-runtime','ario-v36-depth-runtime','ario-v33-visual-experience-runtime','ario-v32-final-interface-runtime','ario-v31-final-polish-runtime','ario-v30-empty-decoration-cleanup','ario-v29-dock-cleanup','ario-v28-runtime','ario-v27-runtime','ario-v26-runtime','ario-v24-runtime','ario-v23-visual-js','ario-v22-premium-visual-js','ario-v20-visual-js'])
+        payload='<!-- '+legacy+' superseded by V48 -->'+ARIO_V48_CSS
+        if 'login-topbar' in html and 'class="auth-wrap"' in html:
+            payload+=ARIO_V48_JS
+        html=html.replace('</body>',payload+'</body>',1)
+        response.set_data(html)
+    except Exception:
+        pass
+    return response
+
+
+# ARIO V49 — restore magnetic card interactions, rainbow hero typography and login spacing
+ARIO_V49_CSS = r"""<style id="ario-v49-spacing-magnetic-and-rainbow">
+/* Two independent columns with a real breathing gap; no card overlap. */
+@media(min-width:901px){
+ body:has(.login-topbar) main.page.ario-v48-revealed{
+  width:min(1240px,calc(100% - 64px))!important;max-width:1240px!important;
+  margin-inline:auto!important;padding:34px 0!important;
+  grid-template-columns:minmax(0,1fr) minmax(410px,500px)!important;
+  column-gap:clamp(58px,6.4vw,104px)!important;row-gap:34px!important;
+  align-items:center!important;
+ }
+ body:has(.login-topbar) main.page.ario-v48-revealed>.intro{
+  width:100%!important;max-width:570px!important;min-width:0!important;
+  justify-self:stretch!important;padding:clamp(18px,2.4vw,32px)!important;
+  margin:0!important;box-sizing:border-box!important;
+ }
+ body:has(.login-topbar) main.page.ario-v48-revealed>.auth-wrap{
+  width:100%!important;max-width:500px!important;min-width:0!important;
+  justify-self:end!important;margin:0!important;box-sizing:border-box!important;
+ }
+ body:has(.login-topbar) .auth-wrap.ario-v48-open>.auth-card{
+  width:100%!important;max-width:500px!important;box-sizing:border-box!important;
+ }
+}
+@media(min-width:901px) and (max-width:1120px){
+ body:has(.login-topbar) main.page.ario-v48-revealed{width:calc(100% - 42px)!important;grid-template-columns:minmax(0,1fr) minmax(370px,450px)!important;column-gap:38px!important}
+}
+@media(max-width:900px){
+ body:has(.login-topbar) main.page.ario-v48-revealed{gap:28px!important;padding:26px 18px!important}
+ body:has(.login-topbar) main.page.ario-v48-revealed>.intro{margin:0 auto!important;max-width:680px!important;width:100%!important}
+ body:has(.login-topbar) main.page.ario-v48-revealed>.auth-wrap{margin:0 auto!important;max-width:590px!important;width:100%!important}
+}
+/* Rainbow gradient on the requested homepage title; second line receives its own rich gradient. */
+body:has(header .logo-text) .signature-hero .hero-content h1{
+ background:linear-gradient(105deg,#ffcf70 0%,#ff8fa3 22%,#c5a5ff 45%,#78c8ff 67%,#83e5c4 86%,#f4dc8b 100%)!important;
+ background-size:220% 100%!important;-webkit-background-clip:text!important;background-clip:text!important;
+ color:transparent!important;-webkit-text-fill-color:transparent!important;
+ animation:arioV49Rainbow 10s ease-in-out infinite alternate!important;
+ text-shadow:none!important;
+}
+body:has(header .logo-text) .signature-hero .hero-content h1 em{
+ display:inline-block!important;font-style:normal!important;
+ background:linear-gradient(100deg,#fff0c7 0%,#b8e5ff 48%,#b8f2df 100%)!important;
+ -webkit-background-clip:text!important;background-clip:text!important;
+ color:transparent!important;-webkit-text-fill-color:transparent!important;
+}
+@keyframes arioV49Rainbow{0%{background-position:0% 50%}100%{background-position:100% 50%}}
+/* A small pointer-following lift and tilt: no scale-down or squeezing on hover. */
+.ario-v22-tilt-ready{transition:transform .32s cubic-bezier(.19,1,.22,1),box-shadow .32s ease,border-color .25s ease!important;}
+.ario-v22-tilt-ready.ario-v22-tilting{transform:perspective(1100px) rotateX(var(--ario-v22-rx,0deg)) rotateY(var(--ario-v22-ry,0deg)) translateY(-4px)!important;}
+@media(prefers-reduced-motion:reduce){body:has(header .logo-text) .signature-hero .hero-content h1{animation:none!important;background-position:50% 50%!important}.ario-v22-tilt-ready{transition:none!important}}
+</style>"""
+
+@app.after_request
+def _ario_v49_restore_interactions(response):
+    """Restore magnetic interactions while keeping V48's lamp-only login behavior."""
+    try:
+        if response.is_streamed or response.status_code >= 400 or 'text/html' not in (response.content_type or '').lower():
+            return response
+        if request.path.startswith(('/api/','/static/')):
+            return response
+        html=response.get_data(as_text=True)
+        if not html or '</body>' not in html or 'ario-v49-magnetic-runtime' in html:
+            return response
+        # V22 provides the established 3D tilt for cards and magnetic response for navigation/actions.
+        payload=ARIO_V49_CSS
+        if '</head>' in html and 'ario-v22-premium-visuals' not in html:
+            html=html.replace('</head>',ARIO_V22_VISUAL_CSS+'</head>',1)
+        if 'ario-v22-premium-visual-js' not in html:
+            payload+=ARIO_V22_VISUAL_JS
+        payload+='<!-- ario-v49-magnetic-runtime -->'
+        html=html.replace('</body>',payload+'</body>',1)
+        response.set_data(html)
+    except Exception:
+        pass
+    return response
+
+
+
+# ARIO V50 — clean responsive login columns, animated rainbow typography and magnetic cards
+ARIO_V50_CSS = r"""<style id="ario-v50-responsive-rainbow-magnetic">
+/* LOGIN: use an actual two-column grid, not flex/grid-template mixed layout. */
+@media (min-width: 1001px) {
+ body:has(.login-topbar) main.page.ario-v48-revealed {
+  display:grid!important;
+  grid-template-columns:minmax(0,1fr) minmax(430px,500px)!important;
+  align-items:center!important;
+  justify-content:center!important;
+  column-gap:clamp(76px,8vw,132px)!important;
+  row-gap:36px!important;
+  width:min(1320px,calc(100% - 80px))!important;
+  max-width:1320px!important;
+  margin:24px auto!important;
+  padding:34px 0!important;
+  box-sizing:border-box!important;
+ }
+ body:has(.login-topbar) main.page.ario-v48-revealed>.intro {
+  display:block!important;position:relative!important;
+  grid-column:1!important;grid-row:1!important;
+  width:100%!important;max-width:590px!important;min-width:0!important;
+  justify-self:stretch!important;align-self:center!important;
+  margin:0!important;padding:clamp(22px,2.8vw,38px)!important;
+  box-sizing:border-box!important;inset:auto!important;
+  transform:none!important;translate:none!important;
+ }
+ body:has(.login-topbar) main.page.ario-v48-revealed>.auth-wrap {
+  display:flex!important;position:relative!important;
+  grid-column:2!important;grid-row:1!important;
+  width:100%!important;max-width:500px!important;min-width:0!important;
+  justify-self:stretch!important;align-self:center!important;
+  margin:0!important;padding:0!important;box-sizing:border-box!important;
+  inset:auto!important;transform:none!important;translate:none!important;
+ }
+ body:has(.login-topbar) main.page.ario-v48-revealed>.auth-wrap>.auth-card {
+  width:100%!important;max-width:500px!important;min-width:0!important;
+  margin:0!important;box-sizing:border-box!important;
+ }
+}
+@media (min-width:1001px) and (max-width:1180px) {
+ body:has(.login-topbar) main.page.ario-v48-revealed {
+  width:calc(100% - 48px)!important;
+  grid-template-columns:minmax(0,1fr) minmax(400px,470px)!important;
+  column-gap:48px!important;
+ }
+}
+@media (max-width:1000px) {
+ body:has(.login-topbar) main.page.ario-v48-revealed {
+  display:flex!important;flex-direction:column!important;
+  align-items:center!important;justify-content:flex-start!important;
+  gap:30px!important;width:100%!important;max-width:760px!important;
+  margin:0 auto!important;padding:26px clamp(14px,3vw,28px)!important;
+  box-sizing:border-box!important;
+ }
+ body:has(.login-topbar) main.page.ario-v48-revealed>.intro {
+  order:1!important;position:relative!important;display:block!important;
+  width:100%!important;max-width:680px!important;min-width:0!important;
+  margin:0!important;box-sizing:border-box!important;
+  transform:none!important;translate:none!important;
+ }
+ body:has(.login-topbar) main.page.ario-v48-revealed>.auth-wrap {
+  order:2!important;position:relative!important;display:flex!important;
+  width:100%!important;max-width:590px!important;min-width:0!important;
+  margin:0 auto!important;box-sizing:border-box!important;
+ }
+ body:has(.login-topbar) main.page.ario-v48-revealed>.auth-wrap>.auth-card {
+  width:100%!important;max-width:590px!important;box-sizing:border-box!important;
+ }
+}
+@media (max-width:600px) {
+ body:has(.login-topbar) main.page.ario-v48-revealed {gap:20px!important;padding:18px 12px!important}
+ body:has(.login-topbar) main.page.ario-v48-revealed>.intro {padding:18px!important;border-radius:22px!important}
+ body:has(.login-topbar) main.page.ario-v48-revealed>.auth-wrap {max-width:100%!important}
+ body:has(.login-topbar) main.page.ario-v48-revealed>.auth-wrap>.auth-card {padding:clamp(17px,5vw,25px)!important}
+ body:has(.login-topbar) main.page.ario-v48-lamp-only {min-height:calc(100svh - 70px)!important;padding:10px 8px!important}
+ body:has(.login-topbar) .ario-v48-stage {width:100%!important;max-width:440px!important}
+}
+
+/* Fluid, continuously shifting spectrum: red, violet, blue, cyan, green and gold. */
+.ario-v50-rainbow-text,
+body:has(header .logo-text) .signature-hero .hero-content h1,
+body:has(header .logo-text) .ario-launchpad-heading h2 {
+ background:linear-gradient(100deg,#ff526b 0%,#ff8c55 13%,#e8d45a 25%,#57d99b 39%,#48c9ed 53%,#597dff 67%,#a76bfa 81%,#ed68b8 92%,#ff526b 100%)!important;
+ background-size:320% 100%!important;
+ background-position:0% 50%;
+ -webkit-background-clip:text!important;background-clip:text!important;
+ color:transparent!important;-webkit-text-fill-color:transparent!important;
+ animation:arioV50Spectrum 6.5s linear infinite,arioV50Rubber 4.8s ease-in-out infinite!important;
+ text-shadow:0 0 22px rgba(116,135,255,.12)!important;
+}
+body:has(header .logo-text) .signature-hero .hero-content h1 em {
+ background:linear-gradient(100deg,#ff6d9b,#a88bff,#59c9f4,#66dfb0,#ffcf70,#ff6d9b)!important;
+ background-size:280% 100%!important;
+ -webkit-background-clip:text!important;background-clip:text!important;
+ color:transparent!important;-webkit-text-fill-color:transparent!important;
+ animation:arioV50Spectrum 5.8s linear infinite reverse!important;
+}
+@keyframes arioV50Spectrum {to{background-position:320% 50%}}
+@keyframes arioV50Rubber {
+ 0%,100%{letter-spacing:inherit;filter:saturate(1)}
+ 46%{filter:saturate(1.28)}
+ 50%{filter:saturate(1.48)}
+ 54%{filter:saturate(1.18)}
+}
+.ario-v50-rainbow-text :is(span,strong,em) {
+ background:inherit!important;-webkit-background-clip:text!important;background-clip:text!important;
+ color:transparent!important;-webkit-text-fill-color:transparent!important;
+}
+@media(prefers-reduced-motion:reduce) {
+ .ario-v50-rainbow-text,body:has(header .logo-text) .signature-hero .hero-content h1,
+ body:has(header .logo-text) .ario-launchpad-heading h2,
+ body:has(header .logo-text) .signature-hero .hero-content h1 em {animation:none!important;background-position:50% 50%!important}
+}
+
+/* Cards respond to pointer position with gentle 3D tilt and lift, never shrink. */
+.ario-v50-magnetic-card {
+ position:relative;
+ transform-style:preserve-3d!important;
+ transform-origin:center center!important;
+ backface-visibility:hidden;
+ will-change:transform;
+ transition:transform .34s cubic-bezier(.19,1,.22,1),box-shadow .34s ease,border-color .25s ease!important;
+}
+body:has(header .logo-text) .ario-v50-magnetic-card.ario-v50-card-active {
+ transform:perspective(1100px) rotateX(var(--ario-v50-rx,0deg)) rotateY(var(--ario-v50-ry,0deg)) translateY(-4px)!important;
+ box-shadow:0 22px 48px rgba(10,35,65,.2),0 0 0 1px rgba(114,190,226,.18)!important;
+}
+.ario-v50-magnetic-card :is(i,.ario-launch-kicker,b,strong) {transform:translateZ(10px)}
+@media(hover:none),(pointer:coarse) {
+ .ario-v50-magnetic-card {transform:none!important;will-change:auto}
+ body:has(header .logo-text) .ario-v50-magnetic-card.ario-v50-card-active {transform:none!important}
+}
+@media(prefers-reduced-motion:reduce) {
+ .ario-v50-magnetic-card {transition:none!important;transform:none!important}
+}
+
+/* Footer and secondary navigation: no permanent underline; reveal a colorful stroke on hover/focus. */
+body:has(header .logo-text) footer a,
+body:has(header .logo-text) .footer a,
+body:has(header .logo-text) nav a {
+ position:relative;
+ text-decoration:none!important;
+}
+body:has(header .logo-text) footer a::after,
+body:has(header .logo-text) .footer a::after {
+ content:"";position:absolute;left:0;right:0;bottom:-4px;height:2px;
+ border-radius:9px;pointer-events:none;
+ background:linear-gradient(90deg,#ff557b,#a36cff,#4ebeff,#45d5a2,#ffcf65);
+ background-size:220% 100%;
+ transform:scaleX(0);transform-origin:right center;
+ transition:transform .28s ease,background-position .5s ease;
+}
+body:has(header .logo-text) footer a:hover::after,
+body:has(header .logo-text) footer a:focus-visible::after,
+body:has(header .logo-text) .footer a:hover::after,
+body:has(header .logo-text) .footer a:focus-visible::after {
+ transform:scaleX(1);transform-origin:left center;background-position:100% 0;
+}
+body:has(header .logo-text) header nav a::after {
+ background:linear-gradient(90deg,#ff557b,#a36cff,#4ebeff,#45d5a2)!important;
+ background-size:220% 100%!important;
+}
+body:has(header .logo-text) header nav a:hover::after,
+body:has(header .logo-text) header nav a:focus-visible::after {background-position:100% 0!important}
+
+/* Clean hierarchy and safe wrapping on narrow screens. */
+body:has(header .logo-text) main {min-width:0}
+body:has(header .logo-text) main :is(h1,h2,h3,p,a,button,small,strong) {overflow-wrap:anywhere}
+body:has(header .logo-text) .signature-hero .hero-content {max-width:min(720px,68%)}
+body:has(header .logo-text) .signature-hero .hero-content h1 {line-height:1.45;text-wrap:balance}
+body:has(header .logo-text) footer {display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px 22px}
+@media(max-width:760px) {
+ body:has(header .logo-text) .signature-hero .hero-content {max-width:100%!important}
+ body:has(header .logo-text) .signature-hero .hero-content h1 {font-size:clamp(1.7rem,7vw,2.45rem)!important;line-height:1.55!important}
+ body:has(header .logo-text) footer {justify-content:center;text-align:center}
+}
+</style>"""
+
+ARIO_V50_JS = r"""<script id="ario-v50-rainbow-magnetic-runtime">
+(()=>{'use strict';const d=document,w=window;function start(){
+ const body=d.body;if(!body||body.dataset.arioV50Started==='1')return;body.dataset.arioV50Started='1';
+ // Mark meaningful editorial headings; text and markup remain intact.
+ const titleSelectors=[
+  '.signature-hero .hero-content h1','.ario-launchpad-heading h2',
+  'main>.inner-hero h1','main .inner-hero h1','main .about-hero h1',
+  'main .about-intro h1','main .about-intro h2','main .editorial-hero h1',
+  'main>section:first-of-type h1','main>section:first-of-type h2',
+  'main>article:first-of-type h1','main>article:first-of-type h2'
+ ];
+ d.querySelectorAll(titleSelectors.join(',')).forEach(el=>el.classList.add('ario-v50-rainbow-text'));
+ // Include the primary about-page heading and key section titles without coloring every label.
+ if((location.pathname||'').toLowerCase().includes('about')){
+  d.querySelectorAll('main h1,main h2').forEach((el,i)=>{if(i<5)el.classList.add('ario-v50-rainbow-text')});
+ }
+ const cardSelector=[
+  '.ario-quick-access>a','.ario-launchpad-grid>.ario-launch-card',
+  '.ario-home-news-grid>.ario-home-news-card','.home-stats>div',
+  '.ario-school-grid>*','.ario-school-kpis>*','.ario-admin-quickbar>a',
+  '.ario8-grid>.ario8-card','.ario-profile-grid>*','.ario-feature-card',
+  '.ario-stat-card','.contact-editorial-item','.ario-school-card',
+  '.mx-tool-card','.dashboard-card','.feature-card','.info-card',
+  '.stat-card','.news-card','.book-card','.activity-card',
+  '.teacher-card','.student-card','.contact-card','.library-card',
+  '.management-card','.glass-card','.content-card','.panel-card',
+  '.editorial-grid>.editorial-card'
+ ].join(',');
+ const fine=()=>w.matchMedia&&w.matchMedia('(hover:hover) and (pointer:fine)').matches;
+ const attach=el=>{
+  if(el.dataset.arioV50Card==='1')return;el.dataset.arioV50Card='1';el.classList.add('ario-v50-magnetic-card');
+  if(!fine()||w.matchMedia('(prefers-reduced-motion: reduce)').matches)return;
+  let raf=0;
+  const move=e=>{
+   const r=el.getBoundingClientRect();if(!r.width||!r.height)return;
+   const px=Math.max(0,Math.min(1,(e.clientX-r.left)/r.width));
+   const py=Math.max(0,Math.min(1,(e.clientY-r.top)/r.height));
+   const rx=((.5-py)*5.2).toFixed(2)+'deg',ry=((px-.5)*6.4).toFixed(2)+'deg';
+   if(raf)return;raf=w.requestAnimationFrame(()=>{el.style.setProperty('--ario-v50-rx',rx);el.style.setProperty('--ario-v50-ry',ry);el.classList.add('ario-v50-card-active');raf=0});
+  };
+  const reset=()=>{if(raf)w.cancelAnimationFrame(raf);raf=0;el.classList.remove('ario-v50-card-active');el.style.removeProperty('--ario-v50-rx');el.style.removeProperty('--ario-v50-ry')};
+  el.addEventListener('pointerenter',move,{passive:true});el.addEventListener('pointermove',move,{passive:true});el.addEventListener('pointerleave',reset,{passive:true});el.addEventListener('pointerdown',reset,{passive:true});
+ };
+ const scan=root=>{if(root.nodeType!==1)return;if(root.matches?.(cardSelector))attach(root);root.querySelectorAll?.(cardSelector).forEach(attach)};
+ scan(body);
+ if('MutationObserver'in w){const mo=new MutationObserver(records=>records.forEach(rec=>rec.addedNodes.forEach(scan)));mo.observe(body,{childList:true,subtree:true})}
+}
+ if(d.readyState==='loading')d.addEventListener('DOMContentLoaded',start,{once:true});else start();
+})();
+</script>"""
+
+@app.after_request
+def _ario_v50_final_polish(response):
+    """Final responsive layout and motion layer; all existing site features remain intact."""
+    try:
+        if response.is_streamed or response.status_code >= 400 or 'text/html' not in (response.content_type or '').lower():
+            return response
+        if request.path.startswith(('/api/','/static/')):
+            return response
+        html=response.get_data(as_text=True)
+        if not html or '</body>' not in html or 'ario-v50-rainbow-magnetic-runtime' in html:
+            return response
+        payload=ARIO_V50_CSS+ARIO_V50_JS
+        html=html.replace('</body>',payload+'</body>',1)
+        response.set_data(html)
+    except Exception:
+        pass
+    return response
+
+
+# ARIO V51 — explicit layout geometry for login and school-site header
+ARIO_V51_CSS = r"""<style id="ario-v51-exact-layout">
+/* LOGIN: reserve a real, measurable gutter between the intro and the form. */
+@media (min-width:1100px) {
+ body:has(.ario-v48-stage):has(.login-topbar) main.page.ario-v48-revealed {
+  display:grid!important;
+  grid-template-columns:minmax(0,540px) minmax(0,500px)!important;
+  grid-template-rows:auto!important;
+  column-gap:clamp(104px,9vw,148px)!important;
+  row-gap:40px!important;
+  justify-content:center!important;
+  align-items:center!important;
+  justify-items:stretch!important;
+  width:calc(100% - 100px)!important;
+  max-width:1360px!important;
+  min-width:0!important;
+  height:auto!important;
+  min-height:0!important;
+  margin:26px auto 48px!important;
+  padding:38px 0!important;
+  box-sizing:border-box!important;
+ }
+ body:has(.ario-v48-stage):has(.login-topbar) main.page.ario-v48-revealed>.intro {
+  grid-column:1!important;grid-row:1!important;
+  display:block!important;position:relative!important;
+  width:100%!important;max-width:540px!important;min-width:0!important;
+  margin:0!important;padding:28px!important;
+  justify-self:stretch!important;align-self:center!important;
+  box-sizing:border-box!important;
+  inset:auto!important;translate:none!important;transform:none!important;
+ }
+ body:has(.ario-v48-stage):has(.login-topbar) main.page.ario-v48-revealed>.intro:before {
+  inset:-18px!important;border-radius:28px!important;
+ }
+ body:has(.ario-v48-stage):has(.login-topbar) main.page.ario-v48-revealed>.auth-wrap {
+  grid-column:2!important;grid-row:1!important;
+  display:block!important;position:relative!important;
+  width:100%!important;max-width:500px!important;min-width:0!important;
+  margin:0!important;padding:0!important;
+  justify-self:stretch!important;align-self:center!important;
+  box-sizing:border-box!important;
+  inset:auto!important;translate:none!important;transform:none!important;
+ }
+ body:has(.ario-v48-stage):has(.login-topbar) main.page.ario-v48-revealed>.auth-wrap>.auth-card {
+  display:block!important;width:100%!important;max-width:500px!important;min-width:0!important;
+  margin:0!important;box-sizing:border-box!important;
+ }
+}
+@media (min-width:1100px) and (max-width:1240px) {
+ body:has(.ario-v48-stage):has(.login-topbar) main.page.ario-v48-revealed {
+  grid-template-columns:minmax(0,1fr) minmax(0,470px)!important;
+  column-gap:clamp(76px,7vw,104px)!important;
+  width:calc(100% - 64px)!important;
+ }
+ body:has(.ario-v48-stage):has(.login-topbar) main.page.ario-v48-revealed>.intro {max-width:500px!important}
+}
+@media (max-width:1099px) {
+ body:has(.ario-v48-stage):has(.login-topbar) main.page.ario-v48-revealed {
+  display:flex!important;flex-direction:column!important;
+  align-items:center!important;justify-content:flex-start!important;
+  gap:32px!important;width:calc(100% - 36px)!important;
+  max-width:720px!important;min-width:0!important;
+  height:auto!important;min-height:0!important;
+  margin:20px auto 42px!important;padding:20px 0!important;
+  box-sizing:border-box!important;
+ }
+ body:has(.ario-v48-stage):has(.login-topbar) main.page.ario-v48-revealed>.intro {
+  order:1!important;display:block!important;position:relative!important;
+  width:100%!important;max-width:680px!important;min-width:0!important;
+  margin:0!important;padding:24px!important;box-sizing:border-box!important;
+  transform:none!important;translate:none!important;
+ }
+ body:has(.ario-v48-stage):has(.login-topbar) main.page.ario-v48-revealed>.intro:before {inset:-10px!important;border-radius:24px!important}
+ body:has(.ario-v48-stage):has(.login-topbar) main.page.ario-v48-revealed>.auth-wrap {
+  order:2!important;display:block!important;position:relative!important;
+  width:100%!important;max-width:590px!important;min-width:0!important;
+  margin:0!important;padding:0!important;box-sizing:border-box!important;
+  transform:none!important;translate:none!important;
+ }
+ body:has(.ario-v48-stage):has(.login-topbar) main.page.ario-v48-revealed>.auth-wrap>.auth-card {
+  width:100%!important;max-width:590px!important;min-width:0!important;
+  margin:0!important;box-sizing:border-box!important;
+ }
+}
+@media (max-width:600px) {
+ body:has(.ario-v48-stage):has(.login-topbar) main.page.ario-v48-revealed {
+  width:calc(100% - 24px)!important;gap:22px!important;margin:12px auto 28px!important;padding:14px 0!important;
+ }
+ body:has(.ario-v48-stage):has(.login-topbar) main.page.ario-v48-revealed>.intro {padding:18px!important}
+ body:has(.ario-v48-stage):has(.login-topbar) main.page.ario-v48-revealed>.auth-wrap>.auth-card {padding:18px 15px!important}
+}
+
+/* HEADER: brand, section navigation, site editor, then account actions. */
+@media (min-width:1241px) {
+ body:has(header .logo-text):has(header .logo-container) header {
+  display:grid!important;
+  grid-template-columns:minmax(190px,235px) minmax(0,1fr) auto!important;
+  grid-template-rows:auto auto!important;
+  align-items:center!important;justify-content:stretch!important;
+  column-gap:clamp(14px,1.6vw,24px)!important;row-gap:9px!important;
+  padding:13px clamp(22px,3.2vw,54px)!important;min-width:0!important;
+ }
+ body:has(header .logo-text):has(header .logo-container) header>.logo-container {
+  grid-column:1!important;grid-row:1!important;min-width:0!important;white-space:normal!important;
+ }
+ body:has(header .logo-text):has(header .logo-container) header>.auth-btns {
+  grid-column:2/4!important;grid-row:1!important;justify-self:end!important;
+  display:flex!important;flex-wrap:wrap!important;align-items:center!important;
+  justify-content:flex-end!important;gap:7px!important;min-width:0!important;max-width:100%!important;
+ }
+ body:has(header .logo-text):has(header .logo-container) header>nav {
+  grid-column:1/3!important;grid-row:2!important;
+  display:flex!important;align-items:center!important;justify-content:flex-start!important;
+  flex-wrap:wrap!important;gap:4px!important;min-width:0!important;width:100%!important;
+  overflow:visible!important;
+ }
+ body:has(header .logo-text):has(header .logo-container) header>#ario-v14-layout-toggle {
+  grid-column:3!important;grid-row:2!important;justify-self:end!important;
+  margin:0 4px!important;white-space:nowrap!important;
+ }
+ body:has(header .logo-text):has(header .logo-container) header>nav a {
+  padding:8px clamp(8px,.8vw,13px)!important;
+  font-size:clamp(.77rem,.82vw,.89rem)!important;white-space:nowrap!important;
+ }
+}
+@media (min-width:901px) and (max-width:1240px) {
+ body:has(header .logo-text) header {
+  display:flex!important;flex-wrap:wrap!important;
+  align-items:center!important;justify-content:space-between!important;
+  gap:10px 16px!important;padding:13px 24px!important;
+ }
+ body:has(header .logo-text) header>.logo-container {order:1!important;flex:0 0 auto!important}
+ body:has(header .logo-text) header>.auth-btns {order:2!important;flex:0 0 auto!important;margin-inline-start:auto!important}
+ body:has(header .logo-text) header>#ario-v14-layout-toggle {order:3!important;flex:0 0 auto!important}
+ body:has(header .logo-text) header>nav {
+  order:4!important;flex:1 0 100%!important;width:100%!important;
+  display:flex!important;flex-wrap:wrap!important;justify-content:center!important;
+  gap:4px!important;min-width:0!important;
+ }
+}
+@media (max-width:900px) {
+ body:has(header .logo-text):has(header .logo-container) header {
+  display:grid!important;grid-template-columns:minmax(0,1fr) auto!important;
+  grid-template-rows:auto auto auto!important;
+  align-items:center!important;justify-content:stretch!important;
+  gap:10px 12px!important;padding:12px 15px!important;
+  min-width:0!important;min-height:0!important;
+ }
+ body:has(header .logo-text):has(header .logo-container) header>.logo-container {
+  grid-column:1!important;grid-row:1!important;min-width:0!important;max-width:100%!important;
+ }
+ body:has(header .logo-text):has(header .logo-container) header>#ario-v14-layout-toggle {
+  grid-column:2!important;grid-row:1!important;justify-self:end!important;
+  margin:0!important;max-width:100%!important;white-space:nowrap!important;
+ }
+ body:has(header .logo-text):has(header .logo-container) header>nav {
+  grid-column:1/3!important;grid-row:2!important;
+  display:flex!important;align-items:center!important;justify-content:flex-start!important;
+  flex-wrap:nowrap!important;gap:5px!important;width:100%!important;min-width:0!important;
+  overflow-x:auto!important;overflow-y:hidden!important;white-space:nowrap!important;
+  padding:5px 1px 9px!important;scrollbar-width:none!important;
+ }
+ body:has(header .logo-text):has(header .logo-container) header>nav::-webkit-scrollbar {display:none!important}
+ body:has(header .logo-text):has(header .logo-container) header>.auth-btns {
+  grid-column:1/3!important;grid-row:3!important;
+  display:flex!important;align-items:center!important;justify-content:center!important;
+  flex-wrap:wrap!important;gap:7px!important;width:100%!important;min-width:0!important;
+  margin:0!important;
+ }
+ body:has(header .logo-text):has(header .logo-container) header .logo-text {
+  line-height:1.5!important;overflow-wrap:anywhere!important;
+ }
+ body:has(header .logo-text):has(header .logo-container) header>nav a {
+  flex:0 0 auto!important;white-space:nowrap!important;padding:8px 10px!important;
+ }
+}
+@media (max-width:480px) {
+ body:has(header .logo-text):has(header .logo-container) header {padding:10px 11px!important;gap:8px!important}
+ body:has(header .logo-text):has(header .logo-container) header .logo-box {flex:0 0 38px!important;width:38px!important;height:38px!important}
+ body:has(header .logo-text):has(header .logo-container) header .logo-text {font-size:.9rem!important}
+ body:has(header .logo-text):has(header .logo-container) header>.auth-btns {gap:6px!important}
+ body:has(header .logo-text):has(header .logo-container) header .ario-tool-label {display:none!important}
+}
+
+/* NAV LINKS: no resting underline. On hover/focus, show one persistent animated spectrum stroke. */
+body:has(header .logo-text) header>nav a,
+body:has(header .logo-text) header .mobile-nav a {
+ text-decoration:none!important;border-bottom:0!important;
+ box-shadow:none!important;background-image:none!important;
+ position:relative!important;
+}
+body:has(header .logo-text) header>nav a:before,
+body:has(header .logo-text):has(header .logo-container) header>nav>a:after,
+body:has(header .logo-text) header .mobile-nav a:before,
+body:has(header .logo-text):has(header .logo-container) header .mobile-nav>a:after {
+ text-decoration:none!important;
+}
+body:has(header .logo-text):has(header .logo-container) header>nav>a:after,
+body:has(header .logo-text):has(header .logo-container) header .mobile-nav>a:after {
+ content:""!important;position:absolute!important;
+ left:12%!important;right:12%!important;bottom:2px!important;top:auto!important;
+ width:auto!important;height:2px!important;padding:0!important;margin:0!important;
+ border:0!important;border-radius:99px!important;
+ background:linear-gradient(90deg,#ff526b,#ff9b55,#e9d65b,#51d99b,#4bc8ef,#627aff,#ad70fa,#ee68b9,#ff526b)!important;
+ background-size:260% 100%!important;
+ opacity:0!important;transform:scaleX(0)!important;transform-origin:center!important;
+ transition:transform .22s ease,opacity .18s ease!important;
+ animation:none!important;pointer-events:none!important;
+}
+body:has(header .logo-text):has(header .logo-container) header>nav>a:hover:after,
+body:has(header .logo-text):has(header .logo-container) header>nav>a:focus-visible:after,
+body:has(header .logo-text):has(header .logo-container) header .mobile-nav>a:hover:after,
+body:has(header .logo-text):has(header .logo-container) header .mobile-nav>a:focus-visible:after {
+ opacity:1!important;transform:scaleX(1)!important;
+ animation:arioV51NavSpectrum 1.8s linear infinite!important;
+}
+@keyframes arioV51NavSpectrum {to{background-position:260% 0}}
+@media(prefers-reduced-motion:reduce) {
+ body:has(header .logo-text):has(header .logo-container) header>nav>a:after,
+ body:has(header .logo-text):has(header .logo-container) header .mobile-nav>a:after {animation:none!important}
+}
+</style>"""
+
+ARIO_V51_JS = r"""<script id="ario-v51-header-runtime">
+(()=>{'use strict';const d=document;function run(){
+ const header=d.querySelector('body header:has(.logo-text)');if(!header)return;
+ // Normalize the header's visible order without changing or removing any navigation item.
+ const nav=header.querySelector(':scope > nav');
+ const editor=header.querySelector(':scope > #ario-v14-layout-toggle');
+ const account=header.querySelector(':scope > .auth-btns');
+ if(nav&&editor&&editor.previousElementSibling!==nav)nav.after(editor);
+ if(editor&&account&&editor.nextElementSibling!==account)editor.after(account);
+ // Give the main school name a clear two-line hierarchy on every language/viewport.
+ const brand=header.querySelector('.logo-text');
+ if(brand){brand.style.minWidth='0';brand.style.display='block';}
+}
+ if(d.readyState==='loading')d.addEventListener('DOMContentLoaded',run,{once:true});else run();
+})();
+</script>"""
+
+@app.after_request
+def _ario_v51_exact_layout(response):
+    """Apply the final measured layout after the original page response is rendered."""
+    try:
+        if response.is_streamed or response.status_code >= 400 or 'text/html' not in (response.content_type or '').lower():
+            return response
+        if request.path.startswith(('/api/','/static/')):
+            return response
+        html=response.get_data(as_text=True)
+        if not html or '</body>' not in html or 'ario-v51-header-runtime' in html:
+            return response
+        html=html.replace('</body>',ARIO_V51_CSS+ARIO_V51_JS+'</body>',1)
+        response.set_data(html)
+    except Exception:
+        pass
+    return response
+
+
+# Start Flask only after all versioned after_request hooks have been registered.
+
+# ARIO V52 — two explicit navigation rows
+ARIO_V52_CSS = r'''
+<style id="ario-v52-two-row-header">
+body:has(header .logo-text) header.ario-v52-header{display:grid!important;grid-template-columns:minmax(205px,245px) minmax(0,1fr)!important;grid-template-rows:auto auto!important;align-items:center!important;column-gap:clamp(16px,2vw,30px)!important;row-gap:9px!important;padding:12px clamp(18px,2.7vw,42px)!important;box-sizing:border-box!important;min-width:0!important}
+body:has(header .logo-text) header.ario-v52-header>.logo-container{grid-column:1!important;grid-row:1/span 2!important;align-self:center!important;min-width:0!important}
+body:has(header .logo-text) .ario-v52-row{display:flex!important;align-items:center!important;flex-wrap:nowrap!important;min-width:0!important;width:100%!important;gap:clamp(5px,.65vw,10px)!important;box-sizing:border-box!important}
+body:has(header .logo-text) .ario-v52-row-top{grid-column:2!important;grid-row:1!important;justify-content:flex-start!important}
+body:has(header .logo-text) .ario-v52-row-bottom{grid-column:2!important;grid-row:2!important;justify-content:flex-start!important}
+body:has(header .logo-text) .ario-v52-nav-group,body:has(header .logo-text) .ario-v52-tools-group{display:flex!important;align-items:center!important;flex-wrap:nowrap!important;gap:4px!important;min-width:0!important}
+body:has(header .logo-text) .ario-v52-row-top .ario-v52-tools-group,body:has(header .logo-text) .ario-v52-row-bottom .ario-v52-tools-group{margin-inline-start:auto!important}
+body:has(header .logo-text) .ario-v52-nav-group a,body:has(header .logo-text) .ario-v52-tool{display:inline-flex!important;align-items:center!important;justify-content:center!important;gap:6px!important;min-height:35px!important;padding:6px 9px!important;border-radius:10px!important;white-space:nowrap!important;font-size:clamp(.7rem,.76vw,.83rem)!important;line-height:1.35!important;box-sizing:border-box!important;flex:0 0 auto!important}
+body:has(header .logo-text) .ario-v52-nav-group a{text-decoration:none!important;border:0!important;box-shadow:none!important}
+body:has(header .logo-text) .ario-v52-nav-group a:after{display:none!important}
+body:has(header .logo-text) .ario-v52-nav-group a:hover,body:has(header .logo-text) .ario-v52-tool:hover{background:rgba(113,160,220,.13)!important}
+body:has(header .logo-text) .ario-v52-ai-combo{display:inline-flex!important;align-items:center!important;gap:0!important;border:1px solid rgba(132,174,230,.24)!important;border-radius:11px!important;background:rgba(115,157,220,.07)!important;overflow:hidden!important}
+body:has(header .logo-text) .ario-v52-ai-combo a{border-radius:0!important}
+body:has(header .logo-text) .ario-v52-ai-combo a+a{border-inline-start:1px solid rgba(132,174,230,.2)!important}
+body:has(header .logo-text) .ario-v52-role{display:inline-flex!important;align-items:center!important;min-height:34px!important;padding:6px 9px!important;border-radius:10px!important;font-size:.75rem!important;white-space:nowrap!important}
+body:has(header .logo-text) .ario-v52-logout{color:#ef4444!important;border-color:#ef4444!important}
+@media(min-width:1200px) and (max-width:1500px){body:has(header .logo-text) header.ario-v52-header{grid-template-columns:190px minmax(0,1fr)!important;column-gap:12px!important;padding-inline:16px!important}body:has(header .logo-text) .ario-v52-row{gap:3px!important}body:has(header .logo-text) .ario-v52-nav-group a,body:has(header .logo-text) .ario-v52-tool{padding:5px 6px!important;font-size:.7rem!important}}
+@media(max-width:1199px){body:has(header .logo-text) header.ario-v52-header{display:flex!important;flex-direction:column!important;align-items:stretch!important;gap:9px!important;padding:12px 15px!important}body:has(header .logo-text) header.ario-v52-header>.logo-container{order:0!important;align-self:flex-start!important;width:100%!important}body:has(header .logo-text) .ario-v52-row{flex-wrap:wrap!important;justify-content:flex-start!important;row-gap:7px!important;column-gap:7px!important}body:has(header .logo-text) .ario-v52-row-top{order:1!important}body:has(header .logo-text) .ario-v52-row-bottom{order:2!important}body:has(header .logo-text) .ario-v52-row-top .ario-v52-tools-group,body:has(header .logo-text) .ario-v52-row-bottom .ario-v52-tools-group{margin-inline-start:0!important}}
+@media(max-width:600px){body:has(header .logo-text) header.ario-v52-header{padding:10px!important;gap:7px!important}body:has(header .logo-text) .ario-v52-row{gap:5px!important}body:has(header .logo-text) .ario-v52-nav-group{flex-wrap:wrap!important}body:has(header .logo-text) .ario-v52-nav-group a,body:has(header .logo-text) .ario-v52-tool{min-height:33px!important;padding:5px 7px!important;font-size:.69rem!important}body:has(header .logo-text) .ario-v52-tools-group{flex-wrap:wrap!important;gap:5px!important}}
+</style>
+'''
+ARIO_V52_JS = r'''
+<script id="ario-v52-two-row-header-runtime">
+(()=>{'use strict';const d=document;function build(){
+ const h=d.querySelector('body header:has(.logo-text)');if(!h||h.dataset.arioV52Built==='1')return;
+ const nav=h.querySelector(':scope > nav'),tools=h.querySelector(':scope > .auth-btns'),brand=h.querySelector(':scope > .logo-container');
+ if(!nav||!tools||!brand)return;
+ const links=[...nav.querySelectorAll(':scope > a')],find=(href)=>links.find(a=>a.getAttribute('href')===href);
+ const topNav=d.createElement('div'),bottomNav=d.createElement('div'),topRow=d.createElement('div'),bottomRow=d.createElement('div'),topTools=d.createElement('div'),bottomTools=d.createElement('div');
+ topNav.className='ario-v52-nav-group';bottomNav.className='ario-v52-nav-group';topRow.className='ario-v52-row ario-v52-row-top';bottomRow.className='ario-v52-row ario-v52-row-bottom';topTools.className='ario-v52-tools-group';bottomTools.className='ario-v52-tools-group';
+ const school=find('/school'),ai=find('/vyra');
+ if(school&&ai){const combo=d.createElement('span');combo.className='ario-v52-ai-combo';school.textContent='مدرسه‌یار';ai.textContent='AI';combo.append(school,ai);topNav.append(combo)}
+ else {if(school){school.textContent='مدرسه‌یار';topNav.append(school)}if(ai){ai.textContent='مدرسه‌یار AI';topNav.append(ai)}}
+ ['/home','/about','/staff'].forEach(href=>{const a=find(href);if(a)topNav.append(a)});
+ ['/activities','/library','/news','/contact','/admin','/counselor'].forEach(href=>{const a=find(href);if(a)bottomNav.append(a)});
+ const edit=h.querySelector(':scope > #ario-v14-layout-toggle')||h.querySelector('#ario-v14-layout-toggle');if(edit){edit.classList.add('ario-v52-tool');topTools.append(edit)}
+ const search=tools.querySelector('[data-ario-open-search]'),install=tools.querySelector('[data-ario-install]'),language=tools.querySelector('.ario-language-picker');
+ const profile=tools.querySelector('.ario-profile-link'),theme=tools.querySelector('[data-theme-toggle]'),logout=tools.querySelector('a[href="/logout"]'),login=tools.querySelector('a[href="/"]');
+ const role=[...tools.children].find(el=>el.tagName==='SPAN'&&!el.classList.contains('ario-language-picker'));
+ [search,install,language].forEach(el=>{if(el){el.classList.add('ario-v52-tool');topTools.append(el)}});
+ [profile,theme,role,logout,login].forEach(el=>{if(el){el.classList.add('ario-v52-tool');bottomTools.append(el)}});
+ if(role)role.classList.add('ario-v52-role');if(logout)logout.classList.add('ario-v52-logout');
+ topRow.append(topNav,topTools);bottomRow.append(bottomNav,bottomTools);
+ nav.remove();tools.remove();h.classList.add('ario-v52-header');h.append(topRow,bottomRow);h.dataset.arioV52Built='1';
+}if(d.readyState==='loading')d.addEventListener('DOMContentLoaded',build,{once:true});else build()})();
+</script>
+'''
+
+@app.after_request
+def _ario_v52_two_row_navigation(response):
+    try:
+        if response.is_streamed or response.status_code >= 400 or 'text/html' not in (response.content_type or '').lower(): return response
+        if request.path.startswith(('/api/','/static/')): return response
+        html=response.get_data(as_text=True)
+        if not html or '</body>' not in html or 'ario-v52-two-row-header-runtime' in html: return response
+        response.set_data(html.replace('</body>',ARIO_V52_CSS+ARIO_V52_JS+'</body>',1))
+    except Exception: pass
+    return response
+
+
+# ARIO V53 — separated white navigation, persistent rainbow hover underline, responsive rainbow headings
+ARIO_V53_CSS = r'''
+<style id="ario-v53-nav-spacing-hover">
+/* Each navigation destination is an independent item with generous breathing room. */
+body:has(header .logo-text) header.ario-v52-header .ario-v52-row {gap:clamp(12px,1.15vw,19px)!important}
+body:has(header .logo-text) header.ario-v52-header .ario-v52-nav-group {gap:clamp(12px,1.15vw,19px)!important}
+body:has(header .logo-text) header.ario-v52-header .ario-v52-tools-group {gap:clamp(9px,.9vw,14px)!important}
+body:has(header .logo-text) header.ario-v52-header .ario-v52-ai-combo {
+ display:contents!important;border:0!important;background:transparent!important;overflow:visible!important;
+}
+body:has(header .logo-text) header.ario-v52-header .ario-v52-ai-combo a,
+body:has(header .logo-text) header.ario-v52-header .ario-v52-nav-group a {
+ display:inline-flex!important;align-items:center!important;justify-content:center!important;
+ position:relative!important;min-height:38px!important;
+ padding:8px 10px!important;margin:0!important;
+ border:0!important;border-radius:9px!important;box-shadow:none!important;
+ color:#fff!important;-webkit-text-fill-color:#fff!important;
+ font-size:clamp(.82rem,.88vw,.94rem)!important;
+ font-weight:650!important;line-height:1.45!important;
+ white-space:nowrap!important;text-decoration:none!important;
+ background:transparent!important;flex:0 0 auto!important;
+ transition:color .2s ease,background .2s ease,transform .2s ease!important;
+}
+body:has(header .logo-text) header.ario-v52-header .ario-v52-tool {
+ color:#fff!important;-webkit-text-fill-color:#fff!important;
+ font-size:clamp(.82rem,.88vw,.94rem)!important;
+ font-weight:650!important;
+}
+body:has(header .logo-text) header.ario-v52-header .ario-v52-nav-group a:after {
+ content:""!important;display:block!important;position:absolute!important;
+ left:9px!important;right:9px!important;bottom:2px!important;top:auto!important;
+ width:auto!important;height:2px!important;padding:0!important;margin:0!important;
+ border:0!important;border-radius:99px!important;
+ background:linear-gradient(90deg,#ff526b,#ff9b55,#e9d65b,#51d99b,#4bc8ef,#627aff,#ad70fa,#ee68b9,#ff526b)!important;
+ background-size:260% 100%!important;
+ opacity:0!important;transform:scaleX(.12)!important;transform-origin:center!important;
+ transition:transform .24s ease,opacity .2s ease!important;
+ animation:none!important;pointer-events:none!important;
+}
+body:has(header .logo-text) header.ario-v52-header .ario-v52-nav-group a:hover,
+body:has(header .logo-text) header.ario-v52-header .ario-v52-nav-group a:focus-visible {
+ color:#fff!important;-webkit-text-fill-color:#fff!important;
+ background:rgba(117,164,225,.12)!important;transform:translateY(-1px)!important;
+}
+body:has(header .logo-text) header.ario-v52-header .ario-v52-nav-group a:hover:after,
+body:has(header .logo-text) header.ario-v52-header .ario-v52-nav-group a:focus-visible:after {
+ opacity:1!important;transform:scaleX(1)!important;
+ animation:arioV53UnderlineFlow 1.7s linear infinite!important;
+}
+@keyframes arioV53UnderlineFlow {to{background-position:260% 0}}
+/* Equal text scale on the two rows, including AI, and the edit-site action. */
+body:has(header .logo-text) header.ario-v52-header .ario-v52-nav-group a,
+body:has(header .logo-text) header.ario-v52-header .ario-v52-tool {font-size:clamp(.82rem,.88vw,.94rem)!important}
+@media(min-width:1200px) and (max-width:1500px) {
+ body:has(header .logo-text) header.ario-v52-header .ario-v52-row {gap:clamp(8px,.8vw,12px)!important}
+ body:has(header .logo-text) header.ario-v52-header .ario-v52-nav-group {gap:clamp(8px,.8vw,12px)!important}
+ body:has(header .logo-text) header.ario-v52-header .ario-v52-tools-group {gap:8px!important}
+ body:has(header .logo-text) header.ario-v52-header .ario-v52-nav-group a,
+ body:has(header .logo-text) header.ario-v52-header .ario-v52-tool {font-size:.82rem!important;padding:7px 8px!important}
+}
+@media(max-width:1199px) {
+ body:has(header .logo-text) header.ario-v52-header .ario-v52-row {gap:10px 14px!important}
+ body:has(header .logo-text) header.ario-v52-header .ario-v52-nav-group {gap:10px 14px!important;flex-wrap:wrap!important}
+ body:has(header .logo-text) header.ario-v52-header .ario-v52-tools-group {gap:9px 12px!important;flex-wrap:wrap!important}
+ body:has(header .logo-text) header.ario-v52-header .ario-v52-nav-group a,
+ body:has(header .logo-text) header.ario-v52-header .ario-v52-tool {font-size:.86rem!important}
+}
+@media(max-width:600px) {
+ body:has(header .logo-text) header.ario-v52-header .ario-v52-row {gap:8px 10px!important}
+ body:has(header .logo-text) header.ario-v52-header .ario-v52-nav-group {gap:8px 10px!important}
+ body:has(header .logo-text) header.ario-v52-header .ario-v52-tools-group {gap:7px 9px!important}
+ body:has(header .logo-text) header.ario-v52-header .ario-v52-nav-group a,
+ body:has(header .logo-text) header.ario-v52-header .ario-v52-tool {font-size:.78rem!important;padding:6px 7px!important}
+}
+/* Keep the approved red exit styling from V52. */
+body:has(header .logo-text) header.ario-v52-header .ario-v52-logout {color:#ef4444!important;-webkit-text-fill-color:#ef4444!important;border-color:#ef4444!important}
+
+/* Rainbow headings react on hover: colors accelerate and gently brighten, without changing layout. */
+.ario-v50-rainbow-text,
+body:has(header .logo-text) .signature-hero .hero-content h1,
+body:has(header .logo-text) .ario-launchpad-heading h2 {
+ transition:filter .25s ease,text-shadow .25s ease!important;
+}
+.ario-v50-rainbow-text:hover,
+body:has(header .logo-text) .signature-hero .hero-content h1:hover,
+body:has(header .logo-text) .ario-launchpad-heading h2:hover {
+ animation:arioV50Spectrum 1.25s linear infinite,arioV50Rubber 1.5s ease-in-out infinite!important;
+ filter:saturate(1.65) brightness(1.13)!important;
+ text-shadow:0 0 24px rgba(116,135,255,.28)!important;
+}
+.ario-v50-rainbow-text:hover em,
+body:has(header .logo-text) .signature-hero .hero-content h1:hover em {
+ animation:arioV50Spectrum 1.1s linear infinite reverse!important;
+ filter:saturate(1.7) brightness(1.15)!important;
+}
+</style>
+'''
+ARIO_V53_JS = r'''
+<script id="ario-v53-nav-spacing-hover-runtime">
+(()=>{'use strict';const d=document;
+function apply(){
+ const h=d.querySelector('body header.ario-v52-header:has(.logo-text)');
+ if(!h)return false;
+ const top=h.querySelector('.ario-v52-row-top .ario-v52-nav-group');
+ if(top){
+  const combo=top.querySelector('.ario-v52-ai-combo');
+  if(combo){
+   const anchors=[...combo.querySelectorAll('a')];
+   anchors.forEach(a=>top.insertBefore(a,combo));
+   combo.remove();
+  }
+ }
+ h.querySelectorAll('.ario-v52-nav-group a').forEach(a=>{
+  a.style.removeProperty('font-size');a.style.removeProperty('color');
+ });
+ return true;
+}
+if(!apply()&&'MutationObserver'in window){
+ const observer=new MutationObserver(()=>{if(apply())observer.disconnect()});
+ observer.observe(d.documentElement,{childList:true,subtree:true});
+}
+})();
+</script>
+'''
+
+@app.after_request
+def _ario_v53_navigation_finish(response):
+    try:
+        if response.is_streamed or response.status_code >= 400 or 'text/html' not in (response.content_type or '').lower(): return response
+        if request.path.startswith(('/api/','/static/')): return response
+        html=response.get_data(as_text=True)
+        if not html or '</body>' not in html or 'ario-v53-nav-spacing-hover-runtime' in html: return response
+        response.set_data(html.replace('</body>',ARIO_V53_CSS+ARIO_V53_JS+'</body>',1))
+    except Exception: pass
+    return response
+
+
+ARIO_V54_3D_CSS = r'''
+<style id="ario-v54-unique-3d-scenes">
+/* V54 — restrained, page-specific 3D accents. Decorative only; no existing controls or content are changed. */
+body.ario-v54-scene{--v54-a:#77d9ff;--v54-b:#9b8cff;--v54-c:#f5c978}
+.ario-v54-stage{position:relative!important;isolation:isolate}
+.ario-v54-objects{position:absolute;inset:0;z-index:0;pointer-events:none;overflow:visible;perspective:900px;contain:layout style}
+.ario-v54-stage>*:not(.ario-v54-objects){position:relative;z-index:1}
+.ario-v54-object{position:absolute;display:block;transform-style:preserve-3d;will-change:transform;filter:drop-shadow(0 18px 22px rgba(0,0,0,.18));opacity:.78}
+.ario-v54-object::before,.ario-v54-object::after{content:"";position:absolute;inset:0;display:block;transform-style:preserve-3d}
+.ario-v54-object.one{width:76px;height:76px;top:16px;right:clamp(12px,4vw,58px);animation:v54FloatA 8s ease-in-out infinite}
+.ario-v54-object.two{width:58px;height:58px;bottom:8px;left:clamp(12px,5vw,72px);animation:v54FloatB 10s ease-in-out infinite}
+.ario-v54-object.prism{transform:rotateX(25deg) rotateY(-32deg) rotateZ(12deg)}
+.ario-v54-object.prism::before{background:linear-gradient(135deg,rgba(123,224,255,.85),rgba(99,112,255,.42));clip-path:polygon(50% 0,100% 28%,82% 100%,18% 100%,0 28%);border:1px solid rgba(255,255,255,.55);box-shadow:inset 10px 8px 18px #fff5,inset -12px -8px 18px #101a4b55}
+.ario-v54-object.prism::after{inset:12% 18%;border:1px solid #ffffff99;transform:translateZ(15px) rotateY(28deg);clip-path:polygon(50% 0,100% 28%,82% 100%,18% 100%,0 28%)}
+.ario-v54-object.orbit{border:2px solid color-mix(in srgb,var(--v54-a),white 25%);border-radius:50%;transform:rotateX(68deg) rotateY(22deg)}
+.ario-v54-object.orbit::before{inset:13px;border:2px solid color-mix(in srgb,var(--v54-b),white 15%);border-radius:50%;transform:translateZ(13px) rotateY(58deg)}
+.ario-v54-object.orbit::after{width:13px;height:13px;inset:20% auto auto 18%;border-radius:50%;background:radial-gradient(circle at 30% 25%,#fff,var(--v54-c) 38%,var(--v54-b));box-shadow:0 0 18px var(--v54-a);transform:translateZ(24px)}
+.ario-v54-object.book{width:72px;height:54px;transform:rotateX(22deg) rotateZ(-12deg)}
+.ario-v54-object.book::before{background:linear-gradient(110deg,#f4d69b 0 48%,#fff0 49%),linear-gradient(70deg,#8b79d8,#4b9db9);clip-path:polygon(0 8%,48% 18%,50% 100%,0 82%,52% 100%,100% 80%,100% 5%,52% 18%);border:1px solid #ffffff99;box-shadow:inset 0 0 12px #fff7}
+.ario-v54-object.book::after{inset:8px 50% 8px auto;width:1px;background:#fff9;transform:translateZ(4px)}
+.ario-v54-object.brain{width:62px;height:62px;border-radius:42% 58% 48% 52%;background:radial-gradient(circle at 30% 25%,#fff 0 5%,#b9f2ff 8%,#64c8f2 32%,#7468d8 68%,#313a78);box-shadow:inset -10px -12px 18px #101c5c77,inset 8px 7px 15px #ffffff88,0 0 22px #75d9ff55;transform:rotateY(28deg) rotateX(18deg)}
+.ario-v54-object.brain::before{inset:10px 17px;border-left:2px solid #ffffffaa;border-right:2px solid #ffffff77;border-radius:50%;transform:translateZ(9px)}
+.ario-v54-object.brain::after{inset:20px 7px;border-top:2px solid #ffffff99;border-radius:50%;transform:translateZ(12px) rotate(-24deg)}
+.ario-v54-object.math{width:64px;height:64px;border:2px solid #9ce7ff;border-radius:17px;background:linear-gradient(145deg,#8c9cff99,#192d66cc);box-shadow:inset 5px 5px 13px #ffffff66,inset -8px -9px 14px #080f3d88;transform:rotateX(24deg) rotateY(-28deg)}
+.ario-v54-object.math::before{inset:14px;border:2px solid #ffe6a8;border-radius:50%;transform:translateZ(12px)}
+.ario-v54-object.math::after{inset:29px 7px auto;height:2px;background:#fff;transform:translateZ(16px) rotate(35deg)}
+.ario-v54-object.school{width:70px;height:56px;transform:rotateX(18deg) rotateY(-22deg)}
+.ario-v54-object.school::before{background:linear-gradient(145deg,#ffe3a2,#d48a42);clip-path:polygon(50% 0,100% 35%,50% 70%,0 35%);filter:drop-shadow(0 6px 4px #0005)}
+.ario-v54-object.school::after{inset:25px 15px 0;background:linear-gradient(90deg,#78d6e9,#4775b9);clip-path:polygon(0 0,100% 0,88% 100%,12% 100%);transform:translateZ(10px)}
+.ario-v54-object.news{width:58px;height:70px;border-radius:9px;background:linear-gradient(135deg,#fff4d6,#d8eaff 45%,#879ed8);box-shadow:inset 6px 5px 10px #fff,inset -8px -8px 14px #5a659944;transform:rotateY(-22deg) rotateZ(8deg)}
+.ario-v54-object.news::before{inset:13px 9px;background:repeating-linear-gradient(to bottom,#7185ad 0 3px,transparent 3px 10px);transform:translateZ(4px)}
+.ario-v54-object.news::after{inset:12px 9px 48px;background:linear-gradient(90deg,#f3a65e,#e16d78);transform:translateZ(7px)}
+.ario-v54-object.people{width:66px;height:66px;border-radius:50%;background:radial-gradient(circle at 32% 25%,#fff 0 7%,#b8e8ff 12%,#5a9bc8 38%,#374a82 72%);box-shadow:inset -10px -12px 16px #101d4c88,inset 8px 7px 14px #fff8}
+.ario-v54-object.people::before{inset:14px;border:2px solid #fff9;border-radius:50%;transform:translateZ(10px) rotateX(55deg)}
+.ario-v54-object.contact{width:64px;height:64px;border-radius:20px 20px 20px 4px;background:linear-gradient(145deg,#b8fff0,#39b9aa 52%,#176a78);box-shadow:inset 7px 6px 12px #fff9,inset -8px -9px 14px #064c5d88;transform:rotateZ(-12deg) rotateY(24deg)}
+.ario-v54-object.contact::before{inset:19px 15px 24px;border:3px solid #fff;border-bottom:0;border-radius:50% 50% 0 0;transform:translateZ(9px)}
+.ario-v54-object.admin{width:62px;height:62px;border:3px solid #f5cb76;border-radius:18px;background:linear-gradient(145deg,#f8e7b0,#b87c43 55%,#69447d);box-shadow:inset 6px 5px 12px #fff9,inset -9px -9px 16px #39234e88;transform:rotateX(22deg) rotateY(25deg)}
+.ario-v54-object.admin::before{inset:15px;border:2px solid #fff9;border-radius:50%;transform:translateZ(12px)}
+.ario-v54-object.lab{width:60px;height:72px;border:3px solid #9fe7f5;border-radius:13px 13px 20px 20px;background:linear-gradient(180deg,#d8f9ff66 0 35%,#4bb6d899 36%,#7865c9cc);clip-path:polygon(30% 0,70% 0,70% 25%,100% 90%,90% 100%,10% 100%,0 90%,30% 25%);box-shadow:inset 6px 5px 12px #fff9,0 10px 20px #0003;transform:rotateY(-22deg)}
+.ario-v54-object.lab::before{inset:38px 10px 10px;background:radial-gradient(circle,#fff 0 2px,transparent 4px),radial-gradient(circle at 70% 45%,#ffdf8a 0 3px,transparent 5px);transform:translateZ(8px)}
+.ario-v54-object.profile{width:64px;height:64px;border-radius:50%;background:radial-gradient(circle at 35% 25%,#fff 0 8%,#ffe5b4 12%,#e49c72 40%,#7b5c9e 75%);box-shadow:inset -10px -12px 16px #39234e88,inset 8px 7px 14px #fff9}
+.ario-v54-object.profile::before{inset:15px 18px 8px;border-radius:50% 50% 40% 40%;background:linear-gradient(145deg,#fff9,#8ac8e8aa);transform:translateZ(12px)}
+@keyframes v54FloatA{0%,100%{translate:0 0;rotate:0deg}50%{translate:0 -13px;rotate:5deg}}
+@keyframes v54FloatB{0%,100%{translate:0 0;rotate:0deg}50%{translate:0 10px;rotate:-7deg}}
+@media(max-width:700px){.ario-v54-object{opacity:.43;scale:.72}.ario-v54-object.one{top:4px;right:4px}.ario-v54-object.two{bottom:2px;left:3px}}
+@media(prefers-reduced-motion:reduce){.ario-v54-object{animation:none!important;transition:none!important}}
+body.ario-v54-scene .ario-v54-objects{z-index:0}
+
+/* Additional one-off motifs so page pairs never reuse the same visual language. */
+.ario-v54-object.atom{width:68px;height:68px;border:2px solid #8beaff;border-radius:50%;transform:rotateX(66deg) rotateY(25deg)}
+.ario-v54-object.atom::before{inset:0;border:2px solid #b4a4ff;border-radius:50%;transform:rotateY(65deg) translateZ(8px)}
+.ario-v54-object.atom::after{width:12px;height:12px;inset:27px auto auto 27px;border-radius:50%;background:#fff3a6;box-shadow:0 0 18px #8beaff;transform:translateZ(17px)}
+.ario-v54-object.gear{width:66px;height:66px;border:9px dotted #a8a0ff;border-radius:50%;background:radial-gradient(circle,#e5faff 0 9%,#6d8de0 11% 33%,#273d83 36%);box-shadow:inset 0 0 14px #fff8,0 12px 22px #0004;transform:rotateX(25deg) rotateY(-28deg)}
+.ario-v54-object.gear::before{inset:18px;border:3px solid #fff9;border-radius:50%;transform:translateZ(9px)}
+.ario-v54-object.bookmark{width:48px;height:70px;background:linear-gradient(145deg,#fff0c7,#e5a65f 55%,#a65d79);clip-path:polygon(0 0,100% 0,100% 100%,50% 78%,0 100%);box-shadow:inset 6px 5px 12px #fff9;transform:rotateY(-25deg) rotateZ(10deg)}
+.ario-v54-object.bookmark::before{inset:12px 10px 28px;border:1px solid #fff9;transform:translateZ(7px)}
+.ario-v54-object.paperplane{width:70px;height:58px;background:linear-gradient(145deg,#fff,#a9d9ff 45%,#6284d5);clip-path:polygon(0 30%,100% 0,68% 100%,48% 58%,25% 48%);filter:drop-shadow(0 12px 10px #0004);transform:rotateY(-24deg) rotateX(16deg)}
+.ario-v54-object.paperplane::before{inset:10px 18px 14px 35px;background:#fff9;clip-path:polygon(0 0,100% 0,0 100%);transform:translateZ(7px)}
+.ario-v54-object.trophy{width:58px;height:68px;border-radius:9px 9px 22px 22px;background:linear-gradient(100deg,#ffe9a5,#d89a3d 48%,#8c5a2c);clip-path:polygon(12% 0,88% 0,82% 52%,65% 70%,58% 85%,82% 90%,82% 100%,18% 100%,18% 90%,42% 85%,35% 70%,18% 52%);box-shadow:inset 6px 4px 10px #fff9;transform:rotateY(20deg)}
+.ario-v54-object.trophy::before{inset:5px 0 auto;width:18px;height:26px;border:3px solid #f8d58d;border-radius:50%;transform:translateZ(-5px) translateX(-11px)}
+.ario-v54-object.ball{width:62px;height:62px;border-radius:50%;background:radial-gradient(circle at 28% 23%,#fff 0 4%,#b5f4e5 10%,#46a5a4 48%,#244e8b 78%);box-shadow:inset -10px -12px 16px #10264e99,inset 7px 6px 12px #fff9}
+.ario-v54-object.ball::before{inset:9px;border:2px solid #fff9;border-radius:50%;transform:translateZ(10px) rotateX(55deg)}
+.ario-v54-object.globe{width:66px;height:66px;border-radius:50%;background:radial-gradient(circle at 28% 24%,#fff 0 4%,#a8e9ff 12%,#4d94c7 50%,#233b76 82%);box-shadow:inset -12px -13px 18px #0c245a99,inset 7px 6px 13px #fff9}
+.ario-v54-object.globe::before{inset:7px 17px;border:2px solid #ffffffbb;border-radius:50%;transform:translateZ(10px) rotateY(55deg)}
+.ario-v54-object.globe::after{inset:18px 5px;border-top:2px solid #ffffffbb;border-bottom:2px solid #ffffffbb;border-radius:50%;transform:translateZ(12px)}
+.ario-v54-object.badge{width:64px;height:70px;background:linear-gradient(145deg,#e4f5ff,#8cb6e7 48%,#566bb3);clip-path:polygon(50% 0,96% 18%,88% 72%,50% 100%,12% 72%,4% 18%);filter:drop-shadow(0 12px 12px #0004);transform:rotateY(-22deg)}
+.ario-v54-object.badge::before{inset:15px;border:2px solid #fff;border-radius:50%;transform:translateZ(9px)}
+.ario-v54-object.envelope{width:70px;height:50px;border:2px solid #c5fff1;border-radius:9px;background:linear-gradient(145deg,#b7fff0,#46bcae 55%,#24738a);box-shadow:inset 5px 5px 10px #fff9;transform:rotateY(18deg) rotateZ(-6deg)}
+.ario-v54-object.envelope::before{inset:0;background:linear-gradient(140deg,transparent 48%,#ffffffbb 49% 51%,transparent 52%),linear-gradient(220deg,transparent 48%,#ffffff99 49% 51%,transparent 52%);transform:translateZ(8px)}
+.ario-v54-object.heart{width:58px;height:58px;background:linear-gradient(145deg,#ffd1e1,#e77eaa 55%,#9b4e92);clip-path:path("M29 54 C22 46 2 33 2 17 C2 0 22 -3 29 12 C37 -3 56 0 56 17 C56 33 36 46 29 54");filter:drop-shadow(0 12px 12px #0004);transform:rotateY(20deg)}
+.ario-v54-object.shield{width:64px;height:70px;background:linear-gradient(145deg,#ffe8a8,#c58c4b 48%,#73528d);clip-path:polygon(50% 0,95% 16%,88% 68%,50% 100%,12% 68%,5% 16%);filter:drop-shadow(0 12px 12px #0004);transform:rotateY(-18deg)}
+.ario-v54-object.shield::before{inset:13px;border:2px solid #fff9;clip-path:polygon(50% 0,95% 16%,88% 68%,50% 100%,12% 68%,5% 16%);transform:translateZ(8px)}
+.ario-v54-object.gem{width:64px;height:68px;background:linear-gradient(135deg,#fff,#a9e7ff 25%,#7c7be2 62%,#453d91);clip-path:polygon(25% 0,75% 0,100% 35%,50% 100%,0 35%);filter:drop-shadow(0 14px 14px #0005);transform:rotateX(20deg) rotateY(-24deg)}
+.ario-v54-object.gem::before{inset:0;background:linear-gradient(90deg,transparent 48%,#ffffffaa 50%,transparent 52%),linear-gradient(145deg,transparent 49%,#ffffff88 50%,transparent 52%);clip-path:polygon(25% 0,75% 0,100% 35%,50% 100%,0 35%);transform:translateZ(8px)}
+.ario-v54-object.flask{width:58px;height:72px;border:3px solid #b4f6ff;border-radius:12px 12px 19px 19px;background:linear-gradient(180deg,#e8fcff33 0 38%,#7e91e8aa 39%,#43c7c0cc);box-shadow:inset 5px 4px 12px #fff9,0 12px 18px #0003;transform:rotateY(20deg)}
+.ario-v54-object.flask::before{inset:-9px 16px auto;height:14px;border:3px solid #b4f6ff;border-radius:5px;background:linear-gradient(90deg,#a9eaff,#6f80d8);transform:translateZ(7px)}
+.ario-v54-object.chat{width:68px;height:54px;border-radius:18px 18px 18px 5px;background:linear-gradient(145deg,#e2f8ff,#83b6ed 52%,#7869c7);box-shadow:inset 6px 5px 12px #fff9,inset -8px -8px 14px #333c7c66;transform:rotateY(-20deg) rotateZ(5deg)}
+.ario-v54-object.chat::before{inset:18px 12px auto;height:5px;background:repeating-linear-gradient(90deg,#fff 0 7px,transparent 7px 14px);transform:translateZ(9px)}
+.ario-v54-object.house{width:68px;height:58px;background:linear-gradient(145deg,#ffe5b0,#d9955a 55%,#795c9e);clip-path:polygon(50% 0,100% 42%,88% 42%,88% 100%,12% 100%,12% 42%,0 42%);filter:drop-shadow(0 12px 12px #0004);transform:rotateY(18deg)}
+.ario-v54-object.house::before{inset:33px 26px 0;background:#fff9;transform:translateZ(8px)}
+
+</style>
+'''
+ARIO_V54_3D_JS = r'''
+<script id="ario-v54-unique-3d-scenes-runtime">
+(()=>{'use strict';
+if(window.__ARIO_V54_3D_READY)return;window.__ARIO_V54_3D_READY=true;
+const path=location.pathname.replace(/\/+$/,'')||'/';
+const map=[
+[/^\/$/,'home','prism','orbit',['#78d9ff','#a38cff','#f5c978']],
+[/^\/home$/,'home','prism','orbit',['#78d9ff','#a38cff','#f5c978']],
+[/^\/school(?:\/|$)/,'school','school','math',['#83e5ff','#f0bd70','#8d9cff']],
+[/^\/vyra$/,'ai','brain','atom',['#8beaff','#9c8dff','#9ff0cf']],
+[/^\/matrix(?:\/|$)/,'matrix','gear','math',['#9d9cff','#66e4ff','#f2d17e']],
+[/^\/library$/,'library','book','bookmark',['#f2d49b','#8fc8ee','#9f8de7']],
+[/^\/news$/,'news','news','paperplane',['#ffc98b','#8bbcff','#a6a0ed']],
+[/^\/activities$/,'activities','trophy','ball',['#a6e7d4','#ffc878','#8daeff']],
+[/^\/about$/,'about','people','globe',['#9fe5ef','#b9a2ff','#f2c78a']],
+[/^\/staff$/,'staff','people','badge',['#9fd8ff','#f0c38e','#a9a0ff']],
+[/^\/contact$/,'contact','contact','envelope',['#8cebd9','#8abfff','#f5cf8b']],
+[/^\/counselor(?:\/|$)/,'counselor','profile','heart',['#a7e5ff','#c4a7ef','#f3d39a']],
+[/^\/admin(?:\/|$)/,'admin','admin','shield',['#f3ca7b','#8bb8ef','#bba0ef']],
+[/^\/profile$/,'profile','profile','gem',['#f3c997','#9ed8f0','#b6a0ed']],
+[/^\/ario\/science-lab$/,'lab','lab','flask',['#8fe9ef','#a69cff','#f4d18c']],
+[/^\/ario\/community$/,'community','people','chat',['#a4e5d2','#a4b8ff','#f4c98d']],
+[/^\/parents(?:\/|$)/,'parents','profile','house',['#a5d9ff','#f1c68b','#a89cf1']]
+];
+let selected=map.find(x=>x[0].test(path))||[/./,'general','prism','orbit',['#8edcf2','#a99bff','#f0cb8b']];
+const [,scene,shape1,shape2,palette]=selected;
+document.body.classList.add('ario-v54-scene','ario-v54-'+scene);
+document.body.style.setProperty('--v54-a',palette[0]);document.body.style.setProperty('--v54-b',palette[1]);document.body.style.setProperty('--v54-c',palette[2]);
+const main=document.querySelector('main')||document.querySelector('[role="main"]')||document.body;
+let stage=main.querySelector('.signature-hero,.ario-school-hero,.matrix-hero,.vyra-hero,.hero-section');
+if(!stage)stage=main;
+if(stage.classList.contains('ario-v54-stage'))return;
+stage.classList.add('ario-v54-stage');
+const layer=document.createElement('div');layer.className='ario-v54-objects';layer.setAttribute('aria-hidden','true');
+for(const [n,shape] of [[1,shape1],[2,shape2]]){const obj=document.createElement('span');obj.className='ario-v54-object '+(n===1?'one ':'two ')+shape;layer.appendChild(obj)}
+stage.prepend(layer);
+})();
+</script>
+'''
+
+@app.after_request
+def _ario_v54_page_specific_3d(response):
+    try:
+        if response.is_streamed or response.status_code >= 400 or 'text/html' not in (response.content_type or '').lower():
+            return response
+        if request.path.startswith(('/api/', '/static/')): return response
+        html = response.get_data(as_text=True)
+        if not html or '</body>' not in html or 'ario-v54-unique-3d-scenes-runtime' in html:
+            return response
+        response.set_data(html.replace('</body>', ARIO_V54_3D_CSS + ARIO_V54_3D_JS + '</body>', 1))
+    except Exception:
+        pass
+    return response
+
+
 if __name__ == '__main__':
     if not os.environ.get('SECRET_KEY'):
         print('WARNING: Set a stable, random SECRET_KEY environment variable in production; the temporary random key changes on each restart.')
-    port = int(os.environ.get("PORT", 5000))
+    port = int(os.environ.get('PORT', 5000))
     app.run(host='0.0.0.0', port=port)
