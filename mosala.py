@@ -1,4 +1,5 @@
 import json
+import asyncio
 import ast
 import operator
 import math
@@ -12211,6 +12212,44 @@ body::after{content:"";position:fixed;inset:0;z-index:0;pointer-events:none;opac
 @keyframes aiButtonShine{0%,65%{left:-55%}100%{left:130%}}
 @media(prefers-reduced-motion:reduce){body::before,body::after,.brand-mark,.brand-mark::before,.brand-mark::after,.orb,.orb::before,.orb::after,.avatar,.avatar::after,.message,.typing,.typing i,.composer:focus-within,.send-btn::after{animation:none!important;transition:none!important}}
 @media(max-width:520px){.app{grid-template-rows:62px 1fr}.brand-sub{display:none}.top-link{font-size:10px;padding:0 9px}.topbar{gap:6px}.welcome h1{font-size:26px}.welcome>p{font-size:11px}.suggestions{grid-template-columns:1fr;margin-top:23px}.suggestion{min-height:58px}.orb{width:64px;height:64px;font-size:35px;border-radius:22px}.message{grid-template-columns:28px minmax(0,1fr);gap:9px}.message.user{grid-template-columns:minmax(0,1fr) 28px}.avatar{width:27px;height:27px;font-size:15px;border-radius:9px}.bubble{font-size:12px}.composer textarea{font-size:12px}.composer-hint{font-size:9px}.disclaimer{font-size:8px}}
+
+.ai-tools{width:min(860px,100%);margin:0 auto 28px;padding:17px;border:1px solid rgba(169,153,243,.18);border-radius:20px;background:linear-gradient(145deg,rgba(23,29,47,.88),rgba(15,21,34,.84));box-shadow:0 16px 42px #0003}
+.ai-tools-head{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:13px}.ai-tools-head strong{display:block;font-size:14px}.ai-tools-head small{display:block;color:var(--muted);font-size:10px;margin-top:4px;line-height:1.8}.ai-tools-tag{font:700 9px 'DM Sans';letter-spacing:1px;color:#a99af3;border:1px solid #a99af333;padding:6px 9px;border-radius:20px;white-space:nowrap}
+.ai-tools-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:9px}.ai-tool{display:grid;grid-template-columns:34px minmax(0,1fr);grid-template-rows:auto auto;align-items:center;column-gap:9px;text-align:right;padding:11px 10px;min-height:68px;border:1px solid var(--line);border-radius:14px;background:#ffffff06;transition:transform .18s,border-color .18s,background .18s}.ai-tool:hover{transform:translateY(-2px);border-color:#a78bfa77;background:#a78bfa12}.ai-tool-icon{grid-row:1/3;width:34px;height:34px;border-radius:11px;display:grid;place-items:center;background:linear-gradient(145deg,#a995ff33,#65cdbd22);color:#c7bbff;font-size:18px}.ai-tool strong{font-size:11px}.ai-tool small{font-size:9px;color:#8e9bb1;line-height:1.6;margin-top:3px}
+.composer-actions{display:flex;align-items:center;gap:7px}.voice-btn{height:38px;min-width:40px;padding:0 10px;border:1px solid #a9b9d02c;border-radius:12px;background:#ffffff08;color:#d9def0;font-size:17px;display:grid;place-items:center;transition:.18s}.voice-btn:hover{border-color:#a78bfa99;background:#a78bfa18}.voice-btn.listening{background:#ff899b22;border-color:#ff899b;color:#ff9eae;animation:voicePulse 1s infinite}.voice-btn.active{background:#73e4d222;border-color:#73e4d277;color:#8cebd9}@keyframes voicePulse{50%{box-shadow:0 0 0 6px #ff899b18}}
+.voice-status{font-size:10px;color:#a99af3;margin:7px 3px 0;min-height:16px}
+@media(max-width:850px){.ai-tools{padding:13px;margin-bottom:20px}.ai-tools-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.ai-tools-head{align-items:flex-start}.ai-tools-tag{display:none}.ai-tool{min-height:64px;padding:9px}.ai-tool small{font-size:9px}}
+@media(max-width:390px){.ai-tools-grid{grid-template-columns:1fr 1fr}.ai-tool{grid-template-columns:29px minmax(0,1fr);column-gap:7px}.ai-tool-icon{width:29px;height:29px}.composer-hint{font-size:9px}.voice-btn{min-width:35px;height:36px;padding:0 8px}}
+
+#ario-voice-room{position:fixed;inset:0;z-index:200000;display:none;align-items:center;justify-content:center;padding:18px;background:radial-gradient(ellipse at 50% 12%,rgba(99,76,210,.25),transparent 42%),rgba(3,8,20,.96);backdrop-filter:blur(22px);-webkit-backdrop-filter:blur(22px);color:#f5f7ff;font-family:inherit}
+#ario-voice-room.open{display:flex}
+#ario-voice-room .voice-shell{width:min(760px,100%);height:min(900px,94dvh);min-height:520px;display:flex;flex-direction:column;position:relative;overflow:hidden;border:1px solid rgba(174,158,255,.22);border-radius:30px;background:linear-gradient(155deg,rgba(25,29,55,.98),rgba(7,13,29,.99));box-shadow:0 30px 100px #0009,0 0 70px #806bff18}
+#ario-voice-room .voice-head{display:flex;align-items:center;justify-content:space-between;padding:18px 22px;border-bottom:1px solid #ffffff12}
+#ario-voice-room .voice-head strong{font-size:15px}
+#ario-voice-room .voice-head small{display:block;color:#a8b2cc;font-size:11px;margin-top:4px}
+#ario-voice-room .voice-close{width:39px;height:39px;border:1px solid #ffffff20;border-radius:13px;background:#ffffff0b;color:#fff;font-size:23px;cursor:pointer}
+#ario-voice-room .voice-transcript{flex:1;overflow:auto;padding:20px 24px;display:flex;flex-direction:column;gap:12px;min-height:0}
+#ario-voice-room .voice-line{padding:12px 15px;border-radius:16px;line-height:1.9;font-size:14px;white-space:pre-wrap;overflow-wrap:anywhere}
+#ario-voice-room .voice-line.user{align-self:flex-end;max-width:90%;background:#7661d82a;border:1px solid #a797ff36}
+#ario-voice-room .voice-line.assistant{align-self:stretch;background:#ffffff08;border:1px solid #ffffff12}
+#ario-voice-room .voice-line .voice-label{display:block;font-size:10px;color:#b8aaff;font-weight:800;margin-bottom:5px}
+#ario-voice-room .voice-center{display:flex;flex-direction:column;align-items:center;justify-content:center;padding:18px 18px 24px;gap:12px}
+#ario-voice-room .voice-orb{width:126px;height:126px;border-radius:50%;display:grid;place-items:center;position:relative;background:radial-gradient(circle at 35% 28%,#c9c0ff,#7564d9 35%,#27204f 72%);box-shadow:0 0 35px #8d7aff70,inset 0 0 24px #ffffff50;transition:.25s}
+#ario-voice-room .voice-orb:before,#ario-voice-room .voice-orb:after{content:"";position:absolute;inset:-12px;border:1px solid #a99aff66;border-radius:50%;animation:arioVoiceRipple 2.4s ease-out infinite}
+#ario-voice-room .voice-orb:after{animation-delay:1.2s}
+#ario-voice-room .voice-orb span{font-size:40px;filter:drop-shadow(0 3px 8px #21194d)}
+#ario-voice-room.listening .voice-orb{box-shadow:0 0 48px #6edacb8a,inset 0 0 24px #ffffff70}
+#ario-voice-room.speaking .voice-orb{box-shadow:0 0 55px #b38cffaa,inset 0 0 28px #ffffff80;transform:scale(1.04)}
+#ario-voice-room .voice-state{font-size:13px;color:#e3defe;font-weight:800}
+#ario-voice-room .voice-hint{font-size:11px;color:#9da9c5;text-align:center;line-height:1.8}
+#ario-voice-room .voice-controls{display:flex;align-items:center;justify-content:center;gap:10px;flex-wrap:wrap}
+#ario-voice-room .voice-action{border:1px solid #ffffff24;border-radius:13px;background:#ffffff0c;color:#f7f5ff;padding:11px 17px;font:inherit;font-size:12px;font-weight:800;cursor:pointer}
+#ario-voice-room .voice-action.primary{background:linear-gradient(120deg,#7964e7,#4d83df);border:0;box-shadow:0 8px 25px #6555d955}
+#ario-voice-room .voice-action:disabled{opacity:.5;cursor:not-allowed}
+#ario-voice-room .voice-interim{color:#b6c0d8;font-size:12px;text-align:center;min-height:20px;max-width:90%;overflow-wrap:anywhere}
+@keyframes arioVoiceRipple{0%{transform:scale(.9);opacity:.8}100%{transform:scale(1.45);opacity:0}}
+@media(max-width:600px){#ario-voice-room{padding:0}#ario-voice-room .voice-shell{height:100dvh;min-height:0;width:100%;border-radius:0;border:0}#ario-voice-room .voice-head{padding:14px 16px}#ario-voice-room .voice-transcript{padding:15px 14px}#ario-voice-room .voice-center{padding:12px 12px 22px}#ario-voice-room .voice-orb{width:104px;height:104px}#ario-voice-room .voice-orb span{font-size:34px}}
+
 </style>
 </head>
 <body>
@@ -12232,7 +12271,7 @@ body::after{content:"";position:fixed;inset:0;z-index:0;pointer-events:none;opac
       <div id="welcome" class="welcome">
         <div class="orb" aria-label="نشان آریو">A<span class="orb-spark" aria-hidden="true">✦</span></div>
         <h1>سلام! من <em>آریو</em> هستم.</h1>
-        <p>سلام! من همراه هوشمند آریو هستم. سؤال‌هایت را درباره سایت، درس‌ها، برنامه‌نویسی و ایده‌ها بپرس؛ قدم‌به‌قدم با هم پیش می‌رویم.</p>
+        <p>سلام! من همراه هوشمند آریو هستم. سؤال‌هایت را بپرس، از ابزارهای آموزشی استفاده کن یا با میکروفون با من گفت‌وگو کن؛ قدم‌به‌قدم با هم پیش می‌رویم.</p>
         <div class="suggestions">
           <button class="suggestion" data-prompt="بخش‌های مختلف سایت آریو چه کاربردی دارند و از کجا وارد هرکدام شوم؟"><strong><span class="s-icon">✦</span>راهنمای بخش‌های آریو</strong><small>مثلاً بپرس در هر قسمت سایت چه کاری می‌توانی انجام بدهی</small></button>
           <button class="suggestion" data-prompt="چطور وارد کلاس خودم شوم و تکالیفم را ببینم؟"><strong><span class="s-icon">⌘</span>ورود به کلاس و تکالیف</strong><small>مسیر دسترسی و راهنمای استفاده از امکانات مدرسه</small></button>
@@ -12241,18 +12280,47 @@ body::after{content:"";position:fixed;inset:0;z-index:0;pointer-events:none;opac
         </div>
         <div class="setup-note ai-capability-strip" id="setupNote"><span class="ai-capability-dot"></span><span><strong>همراه هوشمند آریو</strong><small>راهنمای سایت و دستیار آموزشی پایه هفتم تا نهم · پاسخ‌گویی داخلی و بدون نیاز به نصب</small></span></div>
       </div>
+      <section class="ai-tools" id="aiTools" aria-label="ابزارهای آموزشی آریو">
+        <div class="ai-tools-head"><div><strong>ابزارهای هوشمند آریو</strong><small>یک ابزار را انتخاب کن و موضوع یا متن درس را وارد کن.</small></div><span class="ai-tools-tag">LEARN · CREATE · PLAN</span></div>
+        <div class="ai-tools-grid">
+          <button class="ai-tool" data-tool="flashcards"><span class="ai-tool-icon">▤</span><strong>فلش‌کارت‌ساز</strong><small>ساخت کارت پرسش و پاسخ برای مرور</small></button>
+          <button class="ai-tool" data-tool="solver"><span class="ai-tool-icon">∑</span><strong>حل‌کننده مسائل</strong><small>حل مرحله‌ای ریاضی و علوم</small></button>
+          <button class="ai-tool" data-tool="summary"><span class="ai-tool-icon">≡</span><strong>خلاصه‌ساز درس</strong><small>نکات کلیدی و جمع‌بندی امتحانی</small></button>
+          <button class="ai-tool" data-tool="writing"><span class="ai-tool-icon">✎</span><strong>دستیار نگارش</strong><small>انشا، تحقیق و ویرایش متن</small></button>
+          <button class="ai-tool" data-tool="quiz"><span class="ai-tool-icon">✓</span><strong>آزمون‌ساز</strong><small>سؤال چهارگزینه‌ای و تشریحی با پاسخ</small></button>
+          <button class="ai-tool" data-tool="planner"><span class="ai-tool-icon">◷</span><strong>برنامه‌ریز درسی</strong><small>برنامه مطالعه و مرور روزانه</small></button>
+        </div>
+      </section>
       <div class="messages" id="messages"></div>
     </section>
     <div class="composer-wrap">
       <form class="composer" id="chatForm">
         <textarea id="messageInput" rows="1" maxlength="4000" placeholder="سؤالت را بنویس… (Enter برای ارسال، Shift + Enter برای خط جدید)" aria-label="متن پیام"></textarea>
-        <div class="composer-bottom"><span class="composer-hint"><i class="ai-live-dot"></i> آماده گفت‌وگو · Enter برای ارسال</span><button class="send-btn" id="sendBtn" type="submit" aria-label="ارسال پیام">↑</button></div>
+        <div class="composer-bottom"><span class="composer-hint"><i class="ai-live-dot"></i> آماده گفت‌وگو · Enter برای ارسال</span><div class="composer-actions"><button class="send-btn" id="sendBtn" type="submit" aria-label="ارسال پیام">↑</button><button class="voice-btn speaker-btn" id="speakToggle" type="button" aria-label="فعال‌کردن پاسخ صوتی" aria-pressed="false" title="پاسخ صوتی آریو">🔊</button><button class="voice-btn" id="micBtn" type="button" aria-label="گفت‌وگوی صوتی" title="ورود به گفت‌وگوی صوتی">🎙</button></div></div>
       </form>
+      <div class="voice-status" id="voiceStatus" aria-live="polite"></div>
       <div class="disclaimer" id="aiPrivacyNote">در حالت داخلی، پاسخ‌ها از راهنمای آریو هستند؛ با فعال‌کردن مدل ابری، پیام‌ها برای تولید پاسخ به سرویس انتخاب‌شده ارسال می‌شوند.</div>
     </div>
   </main>
 </div>
 </div>
+
+<div id="ario-voice-room" aria-hidden="true">
+ <section class="voice-shell" role="dialog" aria-modal="true" aria-label="مکالمه صوتی آریو">
+  <header class="voice-head"><div><strong>مکالمه زنده با آریو</strong><small>صحبت کن؛ آریو می‌شنود و با صدا پاسخ می‌دهد</small></div><button type="button" class="voice-close" id="arioVoiceClose" aria-label="پایان مکالمه">×</button></header>
+  <div class="voice-transcript" id="arioVoiceTranscript" aria-live="polite">
+   <div class="voice-line assistant"><span class="voice-label">آریو</span>سلام! من آماده‌ام. می‌توانی صحبتت را شروع کنی.</div>
+  </div>
+  <div class="voice-center">
+   <div class="voice-orb"><span>✦</span></div>
+   <div class="voice-state" id="arioVoiceState">برای شروع صحبت کن</div>
+   <div class="voice-interim" id="arioVoiceInterim"></div>
+   <div class="voice-hint">برای مکالمه، میکروفون را روشن نگه دار. پاسخ آریو به‌صورت صوتی پخش می‌شود.</div>
+   <div class="voice-controls"><button type="button" class="voice-action primary" id="arioVoiceStart">🎙 شروع شنیدن</button><button type="button" class="voice-action" id="arioVoiceMute">🔊 صدای آریو روشن</button><button type="button" class="voice-action" id="arioVoiceEnd">پایان مکالمه</button></div>
+  </div>
+ </section>
+</div>
+
 <div class="toast" id="toast"></div>
 <script>
 (()=>{
@@ -12292,13 +12360,219 @@ async function send(text,retry=false){
   const data=await response.json().catch(()=>({}));$('#typingRow')?.remove();
   if(!response.ok){const message=data.error||('درخواست ناموفق بود (کد '+response.status+').');toast(message);const row=document.createElement('div');row.className='message assistant ai-error-row';const av=document.createElement('div');av.className='avatar';av.textContent='A';const body=document.createElement('div');body.className='content';const bubble=document.createElement('div');bubble.className='bubble ai-error';bubble.textContent=message;const retryButton=document.createElement('button');retryButton.type='button';retryButton.className='ai-retry';retryButton.textContent='تلاش دوباره';retryButton.addEventListener('click',()=>send(content,true));body.append(bubble,retryButton);row.append(av,body);$('#messages').append(row);return;}
   const answer=String(data.reply||'').trim();if(!answer){toast('پاسخی از سرویس دریافت نشد؛ دوباره تلاش کن.');return;}
-  item.messages.push({role:'assistant',content:answer,at:Date.now()});item.updated=Date.now();save();render();
+  item.messages.push({role:'assistant',content:answer,at:Date.now()});item.updated=Date.now();save();render();speakAnswer(answer);
   if(data.fallback&&data.notice)toast('پاسخ از راهنمای داخلی آریو ارائه شد.');
  }catch(e){
   $('#typingRow')?.remove();const message=e&&e.name==='AbortError'?'پاسخ‌گویی بیش از حد طول کشید؛ دوباره تلاش کن.':'ارتباط با آریو برقرار نشد. اتصال را بررسی و دوباره تلاش کن.';toast(message);
   const row=document.createElement('div');row.className='message assistant ai-error-row';const av=document.createElement('div');av.className='avatar';av.textContent='A';const body=document.createElement('div');body.className='content';const bubble=document.createElement('div');bubble.className='bubble ai-error';bubble.textContent='پاسخ دریافت نشد؛ پیام تو در تاریخچه باقی مانده است.';const retryButton=document.createElement('button');retryButton.type='button';retryButton.className='ai-retry';retryButton.textContent='ارسال دوباره';retryButton.addEventListener('click',()=>send(content,true));body.append(bubble,retryButton);row.append(av,body);$('#messages').append(row);
  }finally{clearTimeout(timeout);setBusy(false);if(!document.hidden)$('#messageInput').focus()}
 }
+
+const toolPrompts={
+ flashcards:'مثل یک طراح فلش‌کارت آموزشی عمل کن. از متن یا موضوعی که می‌فرستم فلش‌کارت‌های کوتاه و دقیق بساز. هر کارت را با «روی کارت: پرسش» و «پشت کارت: پاسخ» مشخص کن. در پایان چند کارت مرور سریع بده. سطح را متناسب با پایه هفتم تا نهم تنظیم کن.\n\nموضوع یا متن درس: ',
+ solver:'مثل معلم خصوصی پایه هفتم تا نهم مسئله را حل کن. ابتدا داده‌ها و خواسته را مشخص کن، سپس راه‌حل را مرحله‌به‌مرحله و با فرمول‌ها توضیح بده و در پایان پاسخ را بررسی کن. اگر صورت سؤال ناقص است، سؤال روشن‌کننده بپرس.\n\nمسئله: ',
+ summary:'این درس یا متن را برای دانش‌آموز پایه هفتم تا نهم خلاصه کن. تیترهای منظم، تعریف‌های مهم، نکات امتحانی، واژه‌های کلیدی و یک جمع‌بندی خیلی کوتاه ارائه بده. چیزی را که در متن نیست به‌عنوان مطلب کتاب معرفی نکن.\n\nمتن یا موضوع درس: ',
+ writing:'دستیار نگارش من باش. برای متن درخواستی طرح کلی پیشنهاد بده و سپس یک متن روان، منظم و متناسب با سطح مدرسه بنویس. اگر متن خودم را فرستادم، غلط‌های املایی و نگارشی را اصلاح کن و معنی اصلی را حفظ کن.\n\nموضوع یا متن: ',
+ quiz:'از موضوع یا متن داده‌شده یک آزمون آموزشی متناسب با پایه هفتم تا نهم بساز. ترکیبی از چهارگزینه‌ای، درست/نادرست و تشریحی ارائه کن. ابتدا سؤال‌ها را بدون جواب بیاور و سپس کلید پاسخ و توضیح کوتاه را در بخش جداگانه قرار بده.\n\nدرس، مبحث یا متن: ',
+ planner:'برای من برنامه درسی واقع‌بینانه و قابل اجرا تنظیم کن. زمان‌های مطالعه، استراحت، مرور و حل تمرین را جدا کن. اگر اطلاعات کافی نیست، ابتدا درباره پایه، درس‌ها، زمان آزاد و تاریخ امتحان سؤال کن. برنامه را در قالب جدول روزانه ارائه بده.\n\nاطلاعات برنامه‌ریزی من: '
+};
+document.querySelectorAll('[data-tool]').forEach(button=>button.addEventListener('click',()=>{
+ const prompt=toolPrompts[button.dataset.tool];if(!prompt)return;
+ $('#messageInput').value=prompt;resizeInput();$('#messageInput').focus();$('#voiceStatus').textContent='ابزار انتخاب شد؛ متن یا موضوع خودت را بعد از دونقطه وارد کن.';
+ if(window.matchMedia('(max-width:850px)').matches)$('#messageInput').scrollIntoView({behavior:'smooth',block:'center'});
+}));
+let recognition=null,listening=false,autoSpeak=false;
+const micButton=$('#micBtn'),speakButton=$('#speakToggle'),voiceStatus=$('#voiceStatus');
+function setListening(value){listening=value;micButton.classList.toggle('listening',value);micButton.textContent=value?'●':'🎙';micButton.title=value?'پایان ضبط':'برای گفتن پیام لمس کن';}
+function stopListening(){try{if(recognition)recognition.stop()}catch(e){}setListening(false)}
+micButton.addEventListener('click',()=>{openArioVoiceRoom()});
+speakButton.addEventListener('click',()=>{
+ autoSpeak=!autoSpeak;speakButton.classList.toggle('active',autoSpeak);speakButton.setAttribute('aria-pressed',String(autoSpeak));speakButton.title=autoSpeak?'پاسخ صوتی روشن است؛ برای خاموش‌کردن لمس کن':'پاسخ صوتی آریو';voiceStatus.textContent=autoSpeak?'پاسخ‌های آریو با صدا خوانده می‌شوند.':'پاسخ صوتی خاموش شد.';
+ if(!autoSpeak){arioSpeechRun++;arioStopAudio();if(window.speechSynthesis)window.speechSynthesis.cancel();}
+});
+let arioSpeechRun=0,arioCurrentAudio=null,arioCurrentAudioUrl=null;
+function arioSpeechChunks(value){
+ const clean=String(value||'').replace(/```[\s\S]*?```/g,' کد ').replace(/`([^`]+)`/g,'$1').replace(/[#*_>|]/g,' ').replace(/\s+/g,' ').trim();
+ if(!clean)return [];
+ const chunks=[];let rest=clean;
+ while(rest.length>850){
+  let cut=Math.max(rest.lastIndexOf('۔',850),rest.lastIndexOf('.',850),rest.lastIndexOf('؟',850),rest.lastIndexOf('!',850),rest.lastIndexOf('،',850),rest.lastIndexOf(' ',850));
+  if(cut<300)cut=850;
+  chunks.push(rest.slice(0,cut+1).trim());rest=rest.slice(cut+1).trim();
+ }
+ if(rest)chunks.push(rest);
+ return chunks;
+}
+function arioStopAudio(){
+ if(arioCurrentAudio){try{arioCurrentAudio.pause();arioCurrentAudio.currentTime=0;}catch(e){}arioCurrentAudio=null;}
+ if(arioCurrentAudioUrl){try{URL.revokeObjectURL(arioCurrentAudioUrl);}catch(e){}arioCurrentAudioUrl=null;}
+}
+async function speakAnswer(text){
+ if(!autoSpeak)return;
+ const chunks=arioSpeechChunks(text);if(!chunks.length)return;
+ const run=++arioSpeechRun;arioStopAudio();
+ let index=0;
+ const showError=(message)=>{
+  if(run!==arioSpeechRun)return;
+  voiceStatus.textContent=message;
+  if(voiceRoomOpen){voiceWaiting=false;setVoiceRoomState(message,'');setTimeout(startVoiceRoomRecognition,900);}
+ };
+ const playNext=async()=>{
+  if(run!==arioSpeechRun||!autoSpeak)return;
+  if(index>=chunks.length){
+   voiceStatus.textContent='پاسخ آریو با صدای مرد فارسی پخش شد.';
+   if(voiceRoomOpen){voiceWaiting=false;setVoiceRoomState('پاسخ آریو تمام شد؛ دوباره صحبت کن.','');setTimeout(startVoiceRoomRecognition,500);}
+   return;
+  }
+  const part=chunks[index++];
+  try{
+   voiceStatus.textContent='در حال ساخت صدای مرد فارسی آریو…';
+   if(voiceRoomOpen)setVoiceRoomState('آریو در حال آماده‌کردن پاسخ صوتی است…','speaking');
+   const response=await fetch('/api/ario/tts',{method:'POST',headers:{'Content-Type':'application/json','Accept':'audio/mpeg, application/json'},body:JSON.stringify({text:part}),cache:'no-store'});
+   if(run!==arioSpeechRun)return;
+   if(!response.ok){let detail={};try{detail=await response.json();}catch(e){}throw new Error(detail.error||'سرویس صدای مرد فارسی در دسترس نیست.');}
+   const blob=await response.blob();if(run!==arioSpeechRun)return;
+   arioCurrentAudioUrl=URL.createObjectURL(blob);
+   const audio=new Audio(arioCurrentAudioUrl);arioCurrentAudio=audio;audio.preload='auto';audio.volume=1;
+   audio.onplay=()=>{voiceStatus.textContent='آریو با صدای مرد فارسی در حال پاسخ‌دادن است…';if(voiceRoomOpen)setVoiceRoomState('آریو در حال صحبت است…','speaking');};
+   audio.onended=()=>{if(run!==arioSpeechRun)return;arioStopAudio();setTimeout(playNext,100);};
+   audio.onerror=()=>{if(run===arioSpeechRun)showError('فایل صوتی دریافت شد اما پخش نشد؛ صدای دستگاه و مرورگر را بررسی کن.');};
+   try{await audio.play();}catch(playError){showError('مرورگر اجازه پخش خودکار صدا را نداد. یک بار روی دکمه شروع شنیدن بزن و دوباره امتحان کن.');}
+  }catch(error){showError(error?.message||'ساخت صدای فارسی با خطا روبه‌رو شد.');}
+ };
+ playNext();
+}
+
+let voiceRoomOpen=false,voiceRoomRecognition=null,voiceRoomStarting=false,voiceWaiting=false,voiceLastFinal='';
+const voiceRoom=$('#ario-voice-room'),voiceTranscript=$('#arioVoiceTranscript'),voiceState=$('#arioVoiceState'),voiceInterim=$('#arioVoiceInterim');
+const voiceOrb=voiceRoom?.querySelector('.voice-orb');
+function setVoiceRoomState(message,mode){
+ if(!voiceRoom)return;
+ voiceState.textContent=message;
+ voiceRoom.classList.toggle('listening',mode==='listening');
+ voiceRoom.classList.toggle('speaking',mode==='speaking');
+}
+function addVoiceLine(role,text){
+ if(!voiceTranscript||!String(text||'').trim())return;
+ const line=document.createElement('div');line.className='voice-line '+role;
+ const label=document.createElement('span');label.className='voice-label';label.textContent=role==='user'?'شما':'آریو';
+ const body=document.createElement('span');body.textContent=String(text).trim();
+ line.append(label,body);voiceTranscript.append(line);voiceTranscript.scrollTop=voiceTranscript.scrollHeight;
+}
+function stopVoiceRoomRecognition(){
+ const rec=voiceRoomRecognition;voiceRoomRecognition=null;voiceRoomStarting=false;
+ if(rec){rec.onend=null;try{rec.stop()}catch(e){}}
+}
+function startVoiceRoomRecognition(){
+ if(!voiceRoomOpen||voiceWaiting||voiceRoomRecognition||voiceRoomStarting)return;
+ const Speech=window.SpeechRecognition||window.webkitSpeechRecognition;
+ if(!Speech){setVoiceRoomState('تشخیص گفتار در این مرورگر پشتیبانی نمی‌شود. از Chrome یا Edge به‌روز استفاده کن.','');return}
+ voiceRoomStarting=true;
+ try{
+  const rec=new Speech();voiceRoomRecognition=rec;
+  rec.lang='fa-IR';rec.continuous=true;rec.interimResults=true;rec.maxAlternatives=1;
+  rec.onstart=()=>{voiceRoomStarting=false;if(voiceRoomOpen&&!voiceWaiting)setVoiceRoomState('در حال گوش دادن… صحبت کن','listening')};
+  rec.onresult=event=>{
+   let interim='',finalText='';
+   for(let i=event.resultIndex;i<event.results.length;i++){
+    const result=event.results[i],text=result?.[0]?.transcript||'';
+    if(result.isFinal)finalText+=text+' ';else interim+=text;
+   }
+   if(voiceInterim)voiceInterim.textContent=interim?'در حال شنیدن: '+interim:'';
+   finalText=finalText.trim();
+   // fa-IR recognition occasionally hallucinates an English word (for example Sydney).
+   // Do not submit Latin-only output as if it were the Persian sentence the user spoke.
+   if(finalText && !/[\u0600-\u06FF]/.test(finalText) && /[A-Za-z]/.test(finalText)){
+    if(voiceInterim)voiceInterim.textContent='گفتار فارسی درست تشخیص داده نشد؛ لطفاً دوباره و کمی واضح‌تر بگو.';
+    setVoiceRoomState('زبان تشخیص روی فارسی است؛ دوباره فارسی صحبت کن.','listening');
+    return;
+   }
+   if(finalText&&finalText!==voiceLastFinal){
+    voiceLastFinal=finalText;
+    if(voiceInterim)voiceInterim.textContent='';
+    addVoiceLine('user',finalText);
+    voiceWaiting=true;setVoiceRoomState('پیامت دریافت شد؛ آریو در حال آماده‌کردن پاسخ است…','');
+    stopVoiceRoomRecognition();
+    send(finalText);
+   }
+  };
+  rec.onerror=event=>{
+   voiceRoomStarting=false;
+   if(event.error==='not-allowed'||event.error==='service-not-allowed'){
+    setVoiceRoomState('مجوز میکروفون داده نشده است. دسترسی Microphone این سایت را روی Allow بگذار.','');
+    voiceRoomOpen=false;return;
+   }
+   if(event.error==='audio-capture')setVoiceRoomState('میکروفون پیدا نشد یا در دسترس نیست.','');
+   else if(event.error==='network')setVoiceRoomState('ارتباط سرویس تشخیص گفتار قطع شد. اتصال را بررسی کن.','');
+   else if(event.error!=='no-speech')setVoiceRoomState('خطای تشخیص صدا: '+event.error,'');
+  };
+  rec.onend=()=>{
+   if(voiceRoomRecognition===rec)voiceRoomRecognition=null;
+   voiceRoomStarting=false;
+   if(voiceRoomOpen&&!voiceWaiting)setTimeout(startVoiceRoomRecognition,450);
+  };
+  rec.start();
+ }catch(error){
+  voiceRoomRecognition=null;voiceRoomStarting=false;
+  setVoiceRoomState('شروع میکروفون ممکن نشد. مجوز میکروفون و اتصال امن سایت را بررسی کن.','');
+ }
+}
+function openArioVoiceRoom(){
+ if(!voiceRoom)return;
+ voiceRoomOpen=true;voiceWaiting=false;voiceLastFinal='';
+ voiceRoom.classList.add('open');voiceRoom.setAttribute('aria-hidden','false');
+ autoSpeak=true;speakButton.classList.add('active');speakButton.setAttribute('aria-pressed','true');
+ speakButton.title='پاسخ صوتی روشن است';
+ if(window.speechSynthesis){try{window.speechSynthesis.getVoices();window.speechSynthesis.resume();}catch(e){}}
+ arioSpeechRun++;arioStopAudio();if(window.speechSynthesis){window.speechSynthesis.cancel();}
+ voiceStatus.textContent='پاسخ صوتی روشن است؛ آریو پس از هر پاسخ صحبت می‌کند.';
+ setVoiceRoomState('در حال آماده‌سازی میکروفون…','');
+ if(voiceInterim)voiceInterim.textContent='';
+ startVoiceRoomRecognition();
+}
+function closeArioVoiceRoom(){
+ voiceRoomOpen=false;voiceWaiting=false;stopVoiceRoomRecognition();
+ arioSpeechRun++;arioStopAudio();if(window.speechSynthesis)window.speechSynthesis.cancel();
+ voiceRoom?.classList.remove('open','listening','speaking');
+ voiceRoom?.setAttribute('aria-hidden','true');
+ if(voiceInterim)voiceInterim.textContent='';
+ setVoiceRoomState('مکالمه پایان یافت.','');
+}
+$('#arioVoiceClose')?.addEventListener('click',closeArioVoiceRoom);
+$('#arioVoiceEnd')?.addEventListener('click',closeArioVoiceRoom);
+$('#arioVoiceStart')?.addEventListener('click',()=>{
+ if(!voiceRoomOpen)openArioVoiceRoom();
+ else {voiceWaiting=false;startVoiceRoomRecognition();}
+});
+$('#arioVoiceMute')?.addEventListener('click',()=>{
+ autoSpeak=!autoSpeak;
+ const b=$('#arioVoiceMute');b.textContent=autoSpeak?'🔊 صدای آریو روشن':'🔇 صدای آریو خاموش';
+ speakButton.classList.toggle('active',autoSpeak);speakButton.setAttribute('aria-pressed',String(autoSpeak));
+ voiceStatus.textContent=autoSpeak?'پاسخ صوتی روشن شد.':'پاسخ صوتی خاموش شد.';
+ if(!autoSpeak){arioSpeechRun++;arioStopAudio();if(window.speechSynthesis)window.speechSynthesis.cancel();}
+});
+voiceRoom?.addEventListener('click',event=>{if(event.target===voiceRoom)closeArioVoiceRoom()});
+document.addEventListener('keydown',event=>{if(event.key==='Escape'&&voiceRoomOpen)closeArioVoiceRoom()});
+// Keep the existing chat send pipeline. Mirror the completed assistant answer into the voice room.
+const arioOriginalSend=send;
+send=async function(content,retry){
+ const before=current()?.messages?.length||0;
+ await arioOriginalSend(content,retry);
+ if(voiceRoomOpen){
+  const messages=current()?.messages||[];
+  const latest=messages.slice(before).reverse().find(m=>m.role==='assistant');
+  if(latest){
+   addVoiceLine('assistant',latest.content||'');
+   // send() calls speakAnswer(answer); the speech utterance's onend restarts listening.
+   if(!window.speechSynthesis||!autoSpeak){voiceWaiting=false;setTimeout(startVoiceRoomRecognition,500);}
+  }else{
+   voiceWaiting=false;
+   setVoiceRoomState('پاسخی دریافت نشد؛ دوباره سؤال کن.','');
+   setTimeout(startVoiceRoomRecognition,900);
+  }
+ }
+};
+
 function resizeInput(){const el=$('#messageInput');el.style.height='auto';el.style.height=Math.min(el.scrollHeight,180)+'px'}
 $('#chatForm').addEventListener('submit',e=>{e.preventDefault();send($('#messageInput').value)});$('#messageInput').addEventListener('input',resizeInput);$('#messageInput').addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();$('#chatForm').requestSubmit()}});
 $('#exportChat')?.addEventListener('click',()=>{const item=current();if(!item||!item.messages.length){toast('گفت‌وگویی برای خروجی گرفتن وجود ندارد.');return}const text=item.messages.map(m=>(m.role==='user'?'شما':'آریو')+'\n'+String(m.content||'')).join('\n\n────────────────────\n\n');const blob=new Blob(['\ufeff'+text],{type:'text/plain;charset=utf-8'});const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download=(item.title||'گفت‌وگوی-آریو').replace(/[\\/:*?"<>|]/g,'-')+'.txt';document.body.append(a);a.click();a.remove();URL.revokeObjectURL(url);toast('فایل گفت‌وگو آماده شد.')});
@@ -12340,7 +12614,9 @@ def _ario_vyra_cloudflare_answer(messages):
         'تو دستیار آموزشی و راهنمای رسمی وب‌سایت مدرسه آریو مصلی‌نژاد هستی. ' 
         'به فارسی روان پاسخ بده، مگر کاربر زبان دیگری بخواهد. سطح توضیح درسی را برای پایه‌های هفتم تا نهم تنظیم کن. ' 
         'سؤال را دقیق بخوان و پاسخ مرتبط و مستقیم بده؛ اگر مسئله چندمرحله‌ای است، مراحل را روشن بنویس. ' 
-        'برای برنامه‌نویسی، کد قابل اجرا و توضیح ایمن ارائه کن. ' 
+        'برای برنامه‌نویسی، کد قابل اجرا و توضیح ایمن ارائه کن. '
+        'در درخواست فلش‌کارت، کارت‌ها را با روی کارت و پشت کارت مرتب کن؛ در حل مسئله، داده‌ها و خواسته و مراحل حل و بررسی پاسخ را بنویس؛ در خلاصه‌سازی، فقط بر اساس متن داده‌شده نکات کلیدی و جمع‌بندی بساز؛ در نگارش، سطح مدرسه را رعایت کن و معنی متن کاربر را حفظ کن؛ در آزمون‌سازی، سؤال‌ها را جدا از کلید پاسخ ارائه کن؛ در برنامه‌ریزی، برنامه واقع‌بینانه همراه استراحت و مرور بساز و در صورت کمبود اطلاعات سؤال بپرس. '
+        'پاسخ‌ها را متناسب با پایه هفتم تا نهم و با فارسی روشن ارائه کن؛ از ساختن منبع یا ادعای تطابق با کتاب درسی بدون متن منبع خودداری کن. '
         'اطلاعات زنده حساب کاربری، نمره، غیبت، برنامه یا وضعیت سرور را حدس نزن؛ بگو به داده زنده دسترسی نداری. ' 
         'مسیرهای شناخته‌شده سایت: خانه /، MATRIX /matrix، دستیار /vyra؛ درباره سایر مسیرها آدرس ساختگی نساز. ' 
         'هرگز رمز، توکن، کلید API یا اطلاعات خصوصی را درخواست یا افشا نکن. ' 
@@ -18600,7 +18876,7 @@ const live=$('ario-control-live'),liveText=$('ario-control-live-text');
 const handStart=$('ario-hand-start'),handStop=$('ario-hand-stop');
 const voiceStart=$('ario-voice-start'),voiceStop=$('ario-voice-stop');
 let recognition=null,stream=null,hands=null,handActive=false,frameId=0;
-let lastY=null,lastClick=0,pinchWas=false,frameBusy=false,smoothX=null,smoothY=null;
+let lastY=null,lastClick=0,pinchWas=false,frameBusy=false,smoothX=null,smoothY=null,scrollLastTime=0;
 const say=message=>{status.textContent=message;if(liveText)liveText.textContent=message};
 const showPanel=()=>{overlay.hidden=false;overlay.style.display='grid';document.body.style.overflow='hidden'};
 const hidePanel=()=>{overlay.hidden=true;overlay.style.display='none';document.body.style.overflow=''};
@@ -18675,23 +18951,37 @@ if(voiceStart)voiceStart.addEventListener('click',async()=>{
 });
 if(voiceStop)voiceStop.addEventListener('click',()=>{stopVoice();say('شنیدن متوقف شد.')});
 
-function loadScript(url){
- return new Promise((resolve,reject)=>{
-  const existing=[...document.scripts].find(script=>script.src===url);
-  if(existing){if(existing.dataset.loaded==='1'){resolve();return}existing.addEventListener('load',resolve,{once:true});existing.addEventListener('error',()=>reject(new Error('دریافت کتابخانه تشخیص دست ناموفق بود.')), {once:true});return}
-  const script=document.createElement('script');script.src=url;script.async=true;script.crossOrigin='anonymous';
-  script.onload=()=>{script.dataset.loaded='1';resolve()};
-  script.onerror=()=>{script.remove();reject(new Error('بارگذاری کتابخانه تشخیص دست از اینترنت ناموفق بود. اتصال اینترنت را بررسی کن.'))};
-  document.head.appendChild(script);
- });
+async function loadHandsLibrary(){
+ const versions=[
+  'https://cdn.jsdelivr.net/npm/@mediapipe/hands@0.4.1675469240/',
+  'https://unpkg.com/@mediapipe/hands@0.4.1675469240/'
+ ];
+ let lastError=null;
+ for(const base of versions){
+  try{
+   await new Promise((resolve,reject)=>{
+    const existing=[...document.scripts].find(script=>script.src===base+'hands.js');
+    if(existing&&existing.dataset.loaded==='1'){resolve();return}
+    const script=existing||document.createElement('script');
+    const timer=setTimeout(()=>reject(new Error('مهلت دریافت کتابخانه تشخیص دست تمام شد.')),18000);
+    const done=()=>clearTimeout(timer);
+    script.addEventListener('load',()=>{done();script.dataset.loaded='1';resolve()},{once:true});
+    script.addEventListener('error',()=>{done();script.remove();reject(new Error('دریافت فایل اصلی مدل از '+new URL(base).hostname+' ناموفق بود.'))},{once:true});
+    if(!existing){script.src=base+'hands.js';script.async=true;script.crossOrigin='anonymous';document.head.appendChild(script)}
+   });
+   if(typeof window.Hands==='function')return base;
+   throw new Error('کتابخانه دریافت شد اما شیء تشخیص دست آماده نیست.');
+  }catch(error){lastError=error}
+ }
+ throw new Error('کتابخانه تشخیص دست از هیچ‌کدام از سرورها بارگذاری نشد. اتصال اینترنت یا دسترسی به CDN را بررسی کن. '+(lastError?.message||''));
 }
 function updateHandResults(results){
  if(!handActive)return;
  const landmarks=results.multiHandLandmarks&&results.multiHandLandmarks[0];
  if(!landmarks){
   if(cursor)cursor.style.display='none';
-  lastY=null;pinchWas=false;smoothX=null;smoothY=null;
-  if(liveText)liveText.textContent='دست پیدا نشد؛ دستت را روبه‌روی دوربین و در نور کافی نگه دار.';
+  lastY=null;pinchWas=false;smoothX=null;smoothY=null;scrollLastTime=0;scrollLastTime=0;
+  if(liveText)liveText.textContent='تصویر دوربین دریافت می‌شود، اما مدل دست را پیدا نکرده است؛ کف دست را کامل، روبه‌روی دوربین و با فاصله حدود ۳۰ تا ۶۰ سانتی‌متر نگه دار.';
   return;
  }
  const indexTip=landmarks[8],thumbTip=landmarks[4],wrist=landmarks[0],middleBase=landmarks[9];
@@ -18708,10 +18998,26 @@ function updateHandResults(results){
   cursor.style.left=x+'px';cursor.style.top=y+'px';
   cursor.classList.toggle('is-pinching',pinch);
  }
+ // Scroll from both hand movement and a gentle edge zone. This avoids
+ // requiring continuous movement when the index finger reaches screen bottom.
+ const now=performance.now();
+ const frameScale=scrollLastTime?Math.max(.45,Math.min(2.2,(now-scrollLastTime)/33.3)):1;
+ scrollLastTime=now;
  if(lastY!==null&&!pinch){
   const normalizedDelta=indexTip.y-lastY;
-  if(Math.abs(normalizedDelta)>.004){
-   window.scrollBy({top:normalizedDelta*innerHeight*2.15,behavior:'auto'});
+  let scrollStep=0;
+  // Movement-based scrolling is capped to prevent sudden jumps.
+  if(Math.abs(normalizedDelta)>.0015){
+   scrollStep=Math.max(-22,Math.min(22,normalizedDelta*innerHeight*1.35));
+  }
+  // Hold the index finger near the lower/upper edge to keep scrolling.
+  if(indexTip.y>.78){
+   scrollStep+=((indexTip.y-.78)/.22)*13*frameScale;
+  }else if(indexTip.y<.22){
+   scrollStep-=((.22-indexTip.y)/.22)*13*frameScale;
+  }
+  if(Math.abs(scrollStep)>.35){
+   window.scrollBy({top:scrollStep,behavior:'auto'});
   }
  }
  lastY=indexTip.y;
@@ -18758,14 +19064,20 @@ if(handStart)handStart.addEventListener('click',async()=>{
   stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:'user',width:{ideal:640},height:{ideal:480}},audio:false});
   video.srcObject=stream;video.muted=true;video.playsInline=true;video.style.display='block';await video.play();
   say('در حال بارگذاری مدل تشخیص دست…');
-  const base='https://cdn.jsdelivr.net/npm/@mediapipe/hands@0.4.1675469240/';
-  await loadScript(base+'hands.js');
-  if(typeof window.Hands!=='function')throw new Error('کتابخانه تشخیص دست بارگذاری شد اما آماده اجرا نیست.');
+  await new Promise((resolve,reject)=>{
+   if(video.readyState>=2&&video.videoWidth>0){resolve();return}
+   const timer=setTimeout(()=>reject(new Error('تصویر دوربین آماده نشد؛ دوربین را ببند و دوباره فعال کن.')),10000);
+   video.addEventListener('loadeddata',()=>{clearTimeout(timer);resolve()},{once:true});
+   video.addEventListener('error',()=>{clearTimeout(timer);reject(new Error('خواندن تصویر دوربین با خطا روبه‌رو شد.'))},{once:true});
+  });
+  const base=await loadHandsLibrary();
+  say('کتابخانه دریافت شد؛ در حال آماده‌سازی مدل هوش مصنوعی…');
   hands=new window.Hands({locateFile:file=>base+file});
-  hands.setOptions({maxNumHands:1,modelComplexity:1,minDetectionConfidence:.48,minTrackingConfidence:.48,selfieMode:true});
+  hands.setOptions({maxNumHands:1,modelComplexity:0,minDetectionConfidence:.42,minTrackingConfidence:.42});
   hands.onResults(updateHandResults);
+  if(typeof hands.initialize==='function')await hands.initialize();
   video.classList.add('ario-hand-video-source');document.body.appendChild(video);
-  handActive=true;lastY=null;pinchWas=false;
+  handActive=true;lastY=null;pinchWas=false;smoothX=null;smoothY=null;scrollLastTime=0;
   await processHandFrames();
   handStart.hidden=true;if(handStop)handStop.hidden=false;
   say('کنترل دست فعال شد. اشاره برای پیمایش و نزدیک کردن شست و اشاره برای کلیک.');
@@ -18816,7 +19128,64 @@ def _ario_inject_hand_voice_control(response):
                     if tools_match:
                         html=html[:tools_match.end()]+control+html[tools_match.end():]
         # Keep the school identity readable and prevent Persian brand text from breaking awkwardly.
-        brand_css='\n.logo-container{flex-shrink:0;min-width:0}.logo-text{white-space:nowrap!important;max-width:245px;line-height:1.7!important;font-size:clamp(.78rem,1vw,.98rem)!important}.logo-text span{white-space:nowrap!important}@media(max-width:600px){.logo-text{font-size:.78rem!important;max-width:190px}}\n'
+        # Responsive text/layout patch: appended last so it wins over older versioned CSS.
+        # This is deliberately CSS-only; existing routes, templates, JS and data stay intact.
+        brand_css=r'''
+/* ARIO RESPONSIVE TEXT FIX — additive patch, no feature removal */
+.logo-container{flex:0 1 auto!important;min-width:0!important;max-width:100%!important}
+.logo-text{white-space:normal!important;overflow-wrap:break-word!important;word-break:normal!important;max-width:min(100%,360px)!important;min-width:0!important;line-height:1.65!important;font-size:clamp(.82rem,1vw,1rem)!important}
+.logo-text span{white-space:normal!important;overflow-wrap:break-word!important;word-break:normal!important}
+header,header *{box-sizing:border-box}
+header.ario-v52-header{max-width:100%!important;min-width:0!important}
+.ario-v52-row,.ario-v52-nav-group,.ario-v52-tools-group{min-width:0!important;max-width:100%!important}
+.ario-v52-nav-group,.ario-v52-tools-group{flex-wrap:wrap!important}
+.ario-v52-nav-group a,.ario-v52-tool{max-width:100%!important;white-space:normal!important;overflow-wrap:break-word!important;line-height:1.5!important}
+/* Prevent long Persian/English text and links from widening the page. */
+main,section,article,.inner-page,.compact-inner,.content,.container,.card,.panel,
+.ario-home-news-card,.editorial-card,.person-card,.contact-item,.story-main,
+.story-side,.feature-band-copy,.hero-content,.inner-hero-copy{min-width:0!important;max-width:100%;}
+p,li,td,th,label,.card,.panel,.news-card,.editorial-card,.person-card,
+.contact-item,.story-main,.story-side{overflow-wrap:break-word;word-break:normal;}
+a{overflow-wrap:anywhere;}
+img,video,iframe,canvas,svg{max-width:100%;}
+pre,code{max-width:100%;white-space:pre-wrap;overflow-wrap:anywhere;}
+table{max-width:100%;}
+.ario-home-news-card p{-webkit-line-clamp:unset!important;display:block!important;overflow:visible!important;}
+@media (min-width:1200px) and (max-width:1500px){
+ body:has(header .logo-text) .ario-v52-nav-group a,
+ body:has(header .logo-text) .ario-v52-tool{font-size:clamp(.74rem,.72vw,.82rem)!important;padding:6px 7px!important;}
+}
+@media (max-width:1199px){
+ body:has(header .logo-text) header.ario-v52-header{display:flex!important;flex-direction:column!important;align-items:stretch!important;gap:10px!important;padding:12px clamp(12px,2.5vw,22px)!important;}
+ body:has(header .logo-text) header.ario-v52-header>.logo-container{width:100%!important;max-width:100%!important;}
+ body:has(header .logo-text) .ario-v52-row{display:flex!important;flex-wrap:wrap!important;justify-content:flex-start!important;gap:7px 9px!important;width:100%!important;}
+ body:has(header .logo-text) .ario-v52-nav-group,body:has(header .logo-text) .ario-v52-tools-group{display:flex!important;flex-wrap:wrap!important;max-width:100%!important;}
+}
+@media (max-width:900px){
+ .hero-content h1{font-size:clamp(2.15rem,6.2vw,3.8rem)!important;line-height:1.35!important;letter-spacing:-.8px!important;overflow-wrap:break-word;}
+ .simple-page-heading h1{font-size:clamp(2.1rem,6vw,3.8rem)!important;line-height:1.4!important;letter-spacing:-.6px!important;overflow-wrap:break-word;}
+ .inner-hero-copy h1{font-size:clamp(2rem,5.8vw,3.6rem)!important;line-height:1.4!important;overflow-wrap:break-word;}
+}
+@media (max-width:600px){
+ .logo-text{font-size:.84rem!important;max-width:calc(100vw - 100px)!important;line-height:1.55!important;}
+ body:has(header .logo-text) header.ario-v52-header{width:calc(100% - 16px)!important;margin-inline:auto!important;padding:10px 11px!important;gap:9px!important;}
+ body:has(header .logo-text) .ario-v52-row{gap:7px 8px!important;}
+ body:has(header .logo-text) .ario-v52-nav-group,body:has(header .logo-text) .ario-v52-tools-group{gap:6px 7px!important;}
+ body:has(header .logo-text) .ario-v52-nav-group a,body:has(header .logo-text) .ario-v52-tool{font-size:clamp(.76rem,3.1vw,.84rem)!important;min-height:35px!important;padding:6px 8px!important;white-space:normal!important;}
+ .signature-hero{min-height:560px!important;height:auto!important;padding:28px 20px!important;}
+ .hero-content h1{font-size:clamp(2rem,9vw,2.8rem)!important;line-height:1.4!important;letter-spacing:-.7px!important;margin:22px 0 16px!important;}
+ .hero-content p{font-size:.94rem!important;line-height:2!important;}
+ .simple-page-heading h1{font-size:clamp(2rem,8vw,2.8rem)!important;line-height:1.45!important;}
+ .inner-hero-copy h1{font-size:clamp(1.9rem,8vw,2.7rem)!important;line-height:1.45!important;}
+ .section-heading h2{font-size:clamp(1.8rem,7vw,2.6rem)!important;line-height:1.45!important;}
+ .intro-strip p{font-size:clamp(1.2rem,5.5vw,1.55rem)!important;line-height:1.9!important;}
+}
+@media (max-width:360px){
+ body:has(header .logo-text) .ario-v52-nav-group a,body:has(header .logo-text) .ario-v52-tool{font-size:.74rem!important;padding:5px 6px!important;}
+ .hero-content h1{font-size:1.9rem!important;}
+}
+@media (prefers-reduced-motion:reduce){*{scroll-behavior:auto!important;}}
+'''
         if '</head>' in html:
             html=html.replace('</head>','<style id="ario-hand-control-css">'+ARIO_HAND_CONTROL_CSS.replace('{{','{').replace('}}','}')+brand_css+'</style></head>',1)
         if '</body>' in html:
@@ -18825,6 +19194,36 @@ def _ario_inject_hand_voice_control(response):
     except Exception:
         return response
     return response
+
+
+@app.post('/api/ario/tts')
+def ario_male_persian_tts():
+    """Generate real Persian male speech using Microsoft's Farid neural voice."""
+    payload = request.get_json(silent=True) or {}
+    text = str(payload.get('text') or '').strip()
+    if not text:
+        return Response(json.dumps({'error': 'متنی برای خواندن دریافت نشد.'}, ensure_ascii=False), status=400, mimetype='application/json')
+    if len(text) > 4000:
+        text = text[:4000]
+    try:
+        import edge_tts
+    except Exception:
+        return Response(json.dumps({'error': 'برای فعال‌شدن صدای مرد فارسی، کتابخانه edge-tts را نصب کن: pip install edge-tts'}, ensure_ascii=False), status=503, mimetype='application/json')
+    async def _make_audio():
+        communicate = edge_tts.Communicate(text, voice='fa-IR-FaridNeural', rate='+0%', volume='+0%', pitch='-2Hz')
+        chunks = []
+        async for part in communicate.stream():
+            if part.get('type') == 'audio':
+                chunks.append(part.get('data', b''))
+        return b''.join(chunks)
+    try:
+        audio_data = asyncio.run(_make_audio())
+        if not audio_data:
+            raise RuntimeError('سرویس صدای فارسی فایل صوتی تولید نکرد.')
+        return Response(audio_data, mimetype='audio/mpeg', headers={'Cache-Control': 'no-store', 'Content-Disposition': 'inline; filename=ario-fa-male.mp3'})
+    except Exception as exc:
+        message = 'تولید صدای فارسی انجام نشد. اتصال اینترنت و نصب edge-tts را بررسی کن.'
+        return Response(json.dumps({'error': message, 'detail': str(exc)[:240]}, ensure_ascii=False), status=502, mimetype='application/json')
 
 if __name__ == '__main__':
     if not os.environ.get('SECRET_KEY'):
