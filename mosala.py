@@ -9094,6 +9094,299 @@ def ario_school_dashboard():
     return _school_page(content, 'مدرسه‌یار', 'school')
 
 
+
+# -------------------------------
+# کلاس زنده آریو: جلسه تصویری، صدا و گفت‌وگوی هم‌کلاسی‌ها
+# -------------------------------
+def _ario_live_class_db():
+    conn = _suite_connect()
+    conn.executescript("""
+    CREATE TABLE IF NOT EXISTS ario_live_meetings (
+        class_id TEXT PRIMARY KEY, meeting_id TEXT NOT NULL, host TEXT NOT NULL,
+        title TEXT NOT NULL DEFAULT '', active INTEGER NOT NULL DEFAULT 1,
+        created_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS ario_live_people (
+        class_id TEXT NOT NULL, meeting_id TEXT NOT NULL, username TEXT NOT NULL,
+        display_name TEXT NOT NULL, last_seen TEXT NOT NULL,
+        PRIMARY KEY(class_id, meeting_id, username)
+    );
+    CREATE TABLE IF NOT EXISTS ario_live_events (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, class_id TEXT NOT NULL,
+        meeting_id TEXT NOT NULL, sender TEXT NOT NULL, recipient TEXT NOT NULL,
+        kind TEXT NOT NULL, payload TEXT NOT NULL, created_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_ario_live_events ON ario_live_events(class_id, meeting_id, recipient, id);
+    CREATE TABLE IF NOT EXISTS ario_live_chat (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, class_id TEXT NOT NULL,
+        meeting_id TEXT NOT NULL, sender TEXT NOT NULL, display_name TEXT NOT NULL,
+        kind TEXT NOT NULL, body TEXT NOT NULL, created_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_ario_live_chat ON ario_live_chat(class_id, meeting_id, id);
+    """)
+    return conn
+
+
+def _ario_live_class_context(class_id):
+    if 'username' not in session or session.get('role') == 'والد':
+        abort(403)
+    data, portal = _school_load()
+    if class_id not in portal.get('classes', {}) or not _school_can_access_class(data, portal, class_id, write=False):
+        abort(403)
+    username = session.get('username', '')
+    account = data.get('users', {}).get(username, {})
+    role = account.get('role', session.get('role', ''))
+    if role not in ('دانش‌آموز', 'معلم') and not _is_school_admin():
+        abort(403)
+    display = str(account.get('full_name') or username)[:80]
+    return data, portal, username, role, display
+
+
+def _ario_live_class_panel(class_id, class_label, role):
+    can_host = role in ('معلم', 'مدیر مدرسه', 'مدیر سایت (شما)')
+    config = json.dumps({
+        'classId': class_id, 'classLabel': class_label,
+        'role': role, 'username': session.get('username', ''), 'canHost': can_host, 'csrf': _school_csrf()
+    }, ensure_ascii=False).replace('</', '<\\/')
+    host_controls = (
+        '<div class="ario-live-hostbar"><input id="arioLiveTitle" maxlength="100" value="کلاس زنده" aria-label="عنوان جلسه">'
+        '<button type="button" id="arioLiveStart" class="ario-live-primary">▶ شروع جلسه تصویری</button>'
+        '<button type="button" id="arioLiveEnd" class="ario-live-danger" hidden>پایان جلسه برای همه</button></div>'
+        if can_host else '<p class="ario-live-student-note">برای شروع جلسه، معلم یا مدیر کلاس باید جلسه تصویری را باز کند.</p>'
+    )
+    return r"""
+<section class="ario-live-panel" id="arioLiveClass">
+ <div class="ario-live-heading"><div><span class="ario-live-kicker">ARIO LIVE CLASSROOM</span><h2>🎥 گفت‌وگوی تصویری کلاس</h2>
+ <p>کلاس را زنده ببینید، صحبت کنید، شکلک بفرستید و تصویر به اشتراک بگذارید.</p></div><span class="ario-live-status" id="arioLiveStatus">در انتظار شروع جلسه</span></div>
+ __HOST_CONTROLS__
+ <div class="ario-live-share" id="arioLiveShare" hidden><span>🔗 لینک ورود به همین جلسه:</span><input id="arioLiveShareUrl" readonly aria-label="لینک جلسه"><button type="button" id="arioLiveCopyLink">کپی لینک</button><small>فقط اعضای مجاز همین کلاس می‌توانند وارد شوند.</small></div>
+ <div class="ario-live-toolbar">
+  <button type="button" id="arioLiveJoin" class="ario-live-primary" disabled>ورود به جلسه</button>
+  <button type="button" id="arioLiveMic" disabled>🎙️ میکروفون</button>
+  <button type="button" id="arioLiveCam" disabled>📷 دوربین</button>
+  <button type="button" id="arioLiveScreen" disabled>🖥️ اشتراک صفحه</button>
+  <button type="button" id="arioLiveLeave" class="ario-live-muted" disabled>خروج از جلسه</button>
+  <label class="ario-live-bg-label">پس‌زمینه <select id="arioLiveBg" disabled><option value="none">واقعی</option><option value="blur">محو نرم تصویر</option><option value="warm">گرم</option><option value="cool">آبی</option><option value="dark">تیره</option></select></label>
+ </div>
+ <div class="ario-live-layout">
+  <div class="ario-live-stage"><div class="ario-live-reaction-layer" id="arioLiveReactionLayer"></div><div class="ario-live-video-grid" id="arioLiveVideos"><div class="ario-live-empty">هنوز جلسه‌ای فعال نیست.</div></div></div>
+  <aside class="ario-live-chat"><div class="ario-live-chat-head"><b>💬 گفت‌وگوی کلاس</b><span id="arioLivePeopleCount">۰ نفر</span></div>
+   <div class="ario-live-messages" id="arioLiveMessages" aria-live="polite"></div>
+   <div class="ario-live-emojis" id="arioLiveEmojis"><button type="button">😀</button><button type="button">😂</button><button type="button">👏</button><button type="button">❤️</button><button type="button">👍</button><button type="button">🎉</button><button type="button">🤔</button><button type="button">🙌</button></div>
+   <form id="arioLiveChatForm" class="ario-live-chat-form"><input id="arioLiveChatText" maxlength="600" placeholder="پیام یا شکلک بنویسید…" autocomplete="off"><button type="submit">ارسال</button></form>
+   <label class="ario-live-image-upload">🖼️ ارسال تصویر <input type="file" id="arioLiveImage" accept="image/png,image/jpeg,image/webp" hidden></label>
+  </aside>
+ </div>
+ <p class="ario-live-privacy">دسترسی دوربین و میکروفون فقط پس از اجازه شما فعال می‌شود. دانش‌آموزان نمی‌توانند جلسه را شروع یا برای دیگران باز کنند.</p>
+</section>
+<style>
+.ario-live-panel{margin:28px 0;padding:clamp(16px,2.5vw,28px);border:1px solid rgba(113,181,255,.25);border-radius:25px;background:linear-gradient(145deg,#071a31,#0c2948 58%,#10223e);color:#edf6ff;box-shadow:0 24px 70px rgba(0,0,0,.22)}
+.ario-live-heading{display:flex;justify-content:space-between;gap:14px;align-items:flex-start;flex-wrap:wrap}.ario-live-heading h2{margin:7px 0;color:#fff}.ario-live-heading p,.ario-live-privacy,.ario-live-student-note{color:#a9c0d9}.ario-live-kicker{font-size:11px;letter-spacing:2px;color:#6ce0c1;font-weight:800}.ario-live-status{padding:8px 12px;border-radius:30px;background:#263d59;color:#b9d6f2;font-size:12px}
+.ario-live-hostbar,.ario-live-toolbar{display:flex;gap:9px;align-items:center;flex-wrap:wrap;margin:15px 0}.ario-live-hostbar input,.ario-live-chat-form input{min-width:140px;flex:1;padding:11px 13px;border-radius:12px;border:1px solid #355473;background:#0b2038;color:#fff}.ario-live-panel button,.ario-live-bg-label select{border:1px solid #385878;border-radius:12px;padding:10px 13px;background:#183653;color:#eff7ff;cursor:pointer}.ario-live-panel button:disabled{opacity:.38;cursor:not-allowed}.ario-live-panel .ario-live-primary{background:linear-gradient(120deg,#0d9b83,#2479c7);border:0;font-weight:800}.ario-live-panel .ario-live-danger{background:#762f42}.ario-live-muted{background:#33465b!important}.ario-live-bg-label{display:flex;gap:8px;align-items:center;color:#bed3e8;font-size:13px}
+.ario-live-layout{display:grid;grid-template-columns:minmax(0,1.7fr) minmax(260px,.8fr);gap:15px}.ario-live-stage{min-width:0;min-height:330px;padding:10px;border-radius:18px;background:#030d19;border:1px solid #24405d}.ario-live-video-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:10px}.ario-live-tile{position:relative;overflow:hidden;min-height:190px;aspect-ratio:16/10;border-radius:15px;background:radial-gradient(circle at 30% 20%,#244c70,#101e35 65%);display:grid;place-items:center}.ario-live-tile video{width:100%;height:100%;object-fit:cover}.ario-live-tile video.ario-live-blur{filter:blur(2px) saturate(.9)}.ario-live-tile[data-bg="warm"]{background:linear-gradient(135deg,#754b39,#302c4c)}.ario-live-tile[data-bg="cool"]{background:linear-gradient(135deg,#14617b,#252f62)}.ario-live-tile[data-bg="dark"]{background:linear-gradient(135deg,#101522,#30384d)}.ario-live-avatar{font-size:48px}.ario-live-name{position:absolute;bottom:9px;right:10px;padding:6px 10px;border-radius:9px;background:#071523d9;color:white;font-size:12px}.ario-live-empty{padding:70px 15px;text-align:center;color:#91a9c4}.ario-live-share{display:flex;gap:9px;align-items:center;flex-wrap:wrap;padding:12px 14px;margin:12px 0;border:1px solid #2c5875;border-radius:15px;background:#0a2037}.ario-live-share[hidden]{display:none}.ario-live-share span{font-weight:800;color:#a9e8dc}.ario-live-share input{flex:1;min-width:220px;padding:10px;border-radius:10px;border:1px solid #365777;background:#061629;color:#eaf6ff;direction:ltr;text-align:left}.ario-live-share small{width:100%;color:#91a9c4}.ario-live-reaction-layer{position:absolute;inset:0;display:grid;place-items:center;pointer-events:none;z-index:5}.ario-live-reaction{font-size:clamp(64px,12vw,120px);filter:drop-shadow(0 8px 18px #0009);animation:arioLivePop 1.8s ease-out forwards}.ario-live-stage{position:relative}.ario-live-reaction-name{position:absolute;top:16px;left:50%;transform:translateX(-50%);padding:7px 12px;border-radius:20px;background:#071523d9;color:#fff;white-space:nowrap;animation:arioLiveFade 1.8s ease-out forwards}@keyframes arioLivePop{0%{opacity:0;transform:scale(.35) translateY(30px)}18%{opacity:1;transform:scale(1.2)}35%{transform:scale(1)}80%{opacity:1}100%{opacity:0;transform:scale(.8) translateY(-45px)}}@keyframes arioLiveFade{0%,70%{opacity:1}100%{opacity:0}}
+.ario-live-chat{display:flex;flex-direction:column;min-height:330px;max-height:510px;border:1px solid #284663;border-radius:18px;background:#0a1d33;overflow:hidden}.ario-live-chat-head{display:flex;justify-content:space-between;padding:14px;border-bottom:1px solid #29445f}.ario-live-chat-head span{color:#91b2d2;font-size:12px}.ario-live-messages{flex:1;overflow:auto;padding:12px;display:flex;flex-direction:column;gap:9px}.ario-live-message{padding:9px 11px;border-radius:12px;background:#152f4b;overflow-wrap:anywhere}.ario-live-message small{display:block;color:#7fd9c5;margin-bottom:4px}.ario-live-message img{display:block;max-width:100%;max-height:190px;border-radius:9px;margin-top:6px}.ario-live-emojis{display:flex;flex-wrap:wrap;gap:3px;padding:5px 10px}.ario-live-emojis button{padding:5px 7px;background:#203d5b}.ario-live-chat-form{display:flex;gap:6px;padding:8px}.ario-live-chat-form input{min-width:0}.ario-live-chat-form button{background:#0d9b83;border:0}.ario-live-image-upload{padding:8px 13px;color:#9bd9ff;cursor:pointer;font-size:13px}.ario-live-privacy{font-size:12px;margin:12px 0 0}
+@media(max-width:780px){.ario-live-layout{grid-template-columns:1fr}.ario-live-chat{max-height:390px}.ario-live-stage{min-height:230px}.ario-live-tile{min-height:150px}}
+</style>
+<script>
+(function(){
+ const root=document.getElementById('arioLiveClass'); if(!root||root.dataset.ready)return; root.dataset.ready='1';
+ const cfg=__CONFIG__, $=id=>document.getElementById(id);
+ const status=$('arioLiveStatus'), videos=$('arioLiveVideos'), messages=$('arioLiveMessages');
+ let joined=false, meeting='', stream=null, screenStream=null, timer=null, lastEvent=0,lastChat=0;
+ const peers=new Map(), remoteStreams=new Map(), seen=new Set();
+ const api='/school/class/'+encodeURIComponent(cfg.classId)+'/live';
+ const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+ async function call(action,data={}){const r=await fetch(api,{method:'POST',headers:{'Content-Type':'application/json','X-CSRFToken':cfg.csrf},body:JSON.stringify({action,...data})});const j=await r.json().catch(()=>({}));if(!r.ok)throw Error(j.error||'درخواست انجام نشد');return j;}
+ function say(s){status.textContent=s;}
+ function tile(id,name,local=false){let el=document.getElementById('arioLiveTile-'+CSS.escape(id));if(el)return el;el=document.createElement('div');el.className='ario-live-tile';el.id='arioLiveTile-'+id;el.innerHTML='<div class="ario-live-avatar">👤</div><span class="ario-live-name">'+esc(name)+(local?' · شما':'')+'</span>';videos.querySelector('.ario-live-empty')?.remove();videos.appendChild(el);return el;}
+ function attachVideo(id,name,media,local=false){const el=tile(id,name,local);let v=el.querySelector('video');if(!v){v=document.createElement('video');v.autoplay=true;v.playsInline=true;v.muted=local;el.appendChild(v);}v.srcObject=media;return v;}
+ function showReaction(item){const layer=$('arioLiveReactionLayer');if(!layer)return;const el=document.createElement('div');el.className='ario-live-reaction';el.textContent=item.body;const who=document.createElement('div');who.className='ario-live-reaction-name';who.textContent=(item.name||'یکی از اعضای کلاس')+' واکنش نشان داد';layer.append(el,who);setTimeout(()=>{el.remove();who.remove();},1900);}
+ function showShare(url){if(!url)return;$('arioLiveShareUrl').value=url;$('arioLiveShare').hidden=false;}
+ function showChat(item){if(seen.has(item.id))return;seen.add(item.id);if(item.kind==='reaction'){showReaction(item);return;}const d=document.createElement('div');d.className='ario-live-message';d.innerHTML='<small>'+esc(item.name||'کاربر')+'</small>'+ (item.kind==='image'?'<img alt="تصویر ارسالی" src="'+esc(item.body)+'">':esc(item.body));messages.appendChild(d);messages.scrollTop=messages.scrollHeight;}
+ async function poll(){
+  if(!joined)return;
+  try{const r=await fetch(api+'?meeting='+encodeURIComponent(meeting)+'&after='+lastEvent+'&chat_after='+lastChat);if(!r.ok)throw Error('اتصال قطع شد');const j=await r.json();
+   if(!j.active){say('جلسه پایان یافته است');leave(false);return;}
+   $('arioLivePeopleCount').textContent=j.people.length+' نفر';
+   j.people.forEach(person=>{if(person.username!==cfg.username)ensurePeer(person.username,person.name);});
+   for(const e of j.events){lastEvent=Math.max(lastEvent,e.id);await handleSignal(e);}
+   j.chat.forEach(m=>{lastChat=Math.max(lastChat,m.id);showChat(m);});
+   say('جلسه فعال · '+j.people.length+' نفر');
+  }catch(e){say(e.message||'در حال اتصال مجدد…');}
+ }
+ async function ensurePeer(id,name){
+  if(peers.has(id)||!stream)return;
+  const pc=new RTCPeerConnection({iceServers:[{urls:'stun:stun.l.google.com:19302'}]});peers.set(id,pc);
+  stream.getTracks().forEach(t=>pc.addTrack(t,stream));
+  pc.onicecandidate=e=>{if(e.candidate)call('signal',{to:id,kind:'ice',payload:e.candidate.toJSON()}).catch(()=>{});};
+  pc.ontrack=e=>{const media=e.streams&&e.streams[0]?e.streams[0]:remoteStreams.get(id)||new MediaStream();if(!e.streams||!e.streams[0])media.addTrack(e.track);remoteStreams.set(id,media);attachVideo(id,name,media);};
+  pc.onconnectionstatechange=()=>{if(pc.connectionState==='failed'){pc.restartIce?.();}if(['closed'].includes(pc.connectionState)){document.getElementById('arioLiveTile-'+id)?.remove();}};
+  if(String(cfg.username)<String(id)){const offer=await pc.createOffer();await pc.setLocalDescription(offer);await call('signal',{to:id,kind:'offer',payload:offer});}
+ }
+ async function handleSignal(e){
+  let pc=peers.get(e.sender);if(!pc&&e.kind==='offer'){await ensurePeer(e.sender,e.sender);pc=peers.get(e.sender);}if(!pc)return;
+  try{if(e.kind==='offer'){await pc.setRemoteDescription(e.payload);const a=await pc.createAnswer();await pc.setLocalDescription(a);await call('signal',{to:e.sender,kind:'answer',payload:a});}
+   else if(e.kind==='answer'&&pc.signalingState!=='stable')await pc.setRemoteDescription(e.payload);
+   else if(e.kind==='ice'&&e.payload)await pc.addIceCandidate(e.payload);
+  }catch(err){console.warn('WebRTC signal',err);}
+ }
+ async function join(){
+  try{const j=await call('join');meeting=j.meeting;if(j.share_url)showShare(j.share_url);joined=true;lastEvent=0;lastChat=0;
+   stream=await navigator.mediaDevices.getUserMedia({audio:true,video:{width:{ideal:1280},height:{ideal:720},facingMode:'user'}});
+   attachVideo(cfg.username,'شما',stream,true);
+   ['arioLiveMic','arioLiveCam','arioLiveScreen','arioLiveLeave','arioLiveBg'].forEach(id=>$(id).disabled=false);
+   $('arioLiveJoin').disabled=true;if($('arioLiveStart'))$('arioLiveStart').hidden=true;if($('arioLiveEnd'))$('arioLiveEnd').hidden=false;
+   say('به جلسه وصل شدید');await poll();timer=setInterval(poll,1100);
+  }catch(e){joined=false;try{await call('leave');}catch(_){}say(e.message||'دسترسی دوربین/میکروفون داده نشد.');}
+ }
+ async function leave(send=true){
+  joined=false;if(timer)clearInterval(timer);timer=null;
+  peers.forEach(pc=>pc.close());peers.clear();remoteStreams.clear();
+  if(stream)stream.getTracks().forEach(t=>t.stop());stream=null;
+  if(screenStream)screenStream.getTracks().forEach(t=>t.stop());screenStream=null;
+  videos.innerHTML='<div class="ario-live-empty">از جلسه خارج شدید.</div>';
+  ['arioLiveMic','arioLiveCam','arioLiveScreen','arioLiveLeave','arioLiveBg'].forEach(id=>$(id).disabled=true);
+  $('arioLiveJoin').disabled=false;if($('arioLiveStart'))$('arioLiveStart').hidden=false;if($('arioLiveEnd'))$('arioLiveEnd').hidden=true;
+  if(send)try{await call('leave');}catch(_){}say('خارج از جلسه');
+ }
+ if($('arioLiveStart'))$('arioLiveStart').onclick=async()=>{try{const j=await call('start',{title:$('arioLiveTitle').value});meeting=j.meeting;if(j.share_url)showShare(j.share_url);await join();}catch(e){say(e.message);}};
+ if($('arioLiveEnd'))$('arioLiveEnd').onclick=async()=>{if(!confirm('جلسه برای همه پایان یابد؟'))return;try{await call('end');await leave(false);}catch(e){say(e.message);}};
+ $('arioLiveJoin').onclick=join;$('arioLiveLeave').onclick=()=>leave();
+ $('arioLiveMic').onclick=()=>{const t=stream?.getAudioTracks()[0];if(t){t.enabled=!t.enabled;$('arioLiveMic').textContent=t.enabled?'🎙️ میکروفون روشن':'🔇 میکروفون خاموش';}};
+ $('arioLiveCam').onclick=()=>{const t=stream?.getVideoTracks()[0];if(t){t.enabled=!t.enabled;$('arioLiveCam').textContent=t.enabled?'📷 دوربین روشن':'🚫 دوربین خاموش';}};
+ $('arioLiveBg').onchange=()=>{document.querySelectorAll('#arioLiveVideos .ario-live-tile').forEach(el=>{el.dataset.bg=$('arioLiveBg').value;const v=el.querySelector('video');if(v)v.classList.toggle('ario-live-blur',$('arioLiveBg').value==='blur');});};
+ $('arioLiveScreen').onclick=async()=>{try{screenStream=await navigator.mediaDevices.getDisplayMedia({video:true});const track=screenStream.getVideoTracks()[0];peers.forEach(pc=>{const sender=pc.getSenders().find(s=>s.track?.kind==='video');if(sender)sender.replaceTrack(track);});attachVideo(cfg.username,'اشتراک صفحه',screenStream,true);track.onended=()=>{const camera=stream?.getVideoTracks()[0];if(camera)peers.forEach(pc=>pc.getSenders().find(s=>s.track?.kind==='video')?.replaceTrack(camera));};}catch(e){say('اشتراک صفحه لغو شد');}};
+ $('arioLiveChatForm').onsubmit=async e=>{e.preventDefault();const input=$('arioLiveChatText'),body=input.value.trim();if(!body||!joined)return;try{await call('chat',{kind:'text',body});input.value='';}catch(err){say(err.message);}};
+ $('arioLiveEmojis').onclick=async e=>{if(e.target.tagName==='BUTTON'&&joined){try{await call('chat',{kind:'reaction',body:e.target.textContent});}catch(err){say(err.message);}}};
+ $('arioLiveCopyLink').onclick=async()=>{const value=$('arioLiveShareUrl').value;if(!value)return;try{await navigator.clipboard.writeText(value);say('لینک جلسه کپی شد؛ برای هم‌کلاسی‌ها بفرستید.');}catch(_){$('arioLiveShareUrl').select();document.execCommand('copy');say('لینک جلسه کپی شد.');}};
+ $('arioLiveImage').onchange=async e=>{const f=e.target.files[0];if(!f||!joined)return;if(f.size>1500000){say('حجم تصویر باید کمتر از ۱٫۵ مگابایت باشد');e.target.value='';return;}const reader=new FileReader();reader.onload=async()=>{try{await call('chat',{kind:'image',body:reader.result});}catch(err){say(err.message);}};reader.readAsDataURL(f);e.target.value='';};
+ async function refreshStatus(){try{const r=await fetch(api+'?status=1');const j=await r.json();$('arioLiveJoin').disabled=!j.active;if(j.active){showShare(j.share_url);say('جلسه آماده ورود است');}else if(!joined){$('arioLiveShare').hidden=true;}}catch(_){}}
+ refreshStatus();setInterval(refreshStatus,5000);
+})();
+</script>
+""".replace("__HOST_CONTROLS__", host_controls).replace("__CONFIG__", config)
+
+
+@app.route('/school/class/<class_id>/live', methods=['GET', 'POST'])
+def ario_school_live_class_api(class_id):
+    data, portal, username, role, display_name = _ario_live_class_context(class_id)
+    if request.method == 'GET':
+        conn = _ario_live_class_db()
+        try:
+            meeting = conn.execute('SELECT meeting_id,active FROM ario_live_meetings WHERE class_id=?', (class_id,)).fetchone()
+            if request.args.get('status') == '1':
+                share_url = request.url_root.rstrip('/') + '/school/class/' + __import__('urllib.parse').parse.quote(str(class_id), safe='') + '#arioLiveClass' if meeting and meeting['active'] else ''
+                return {'active': bool(meeting and meeting['active']), 'share_url': share_url}
+            if not meeting or not meeting['active'] or request.args.get('meeting') != meeting['meeting_id']:
+                return {'active': False, 'people': [], 'events': [], 'chat': []}
+            now = _school_now().strftime('%Y-%m-%d %H:%M:%S')
+            conn.execute('UPDATE ario_live_people SET last_seen=? WHERE class_id=? AND meeting_id=? AND username=?',
+                         (now, class_id, meeting['meeting_id'], username))
+            conn.execute("DELETE FROM ario_live_people WHERE class_id=? AND meeting_id=? AND last_seen < ?",
+                         (class_id, meeting['meeting_id'], (_school_now().replace(microsecond=0) - __import__('datetime').timedelta(seconds=25)).strftime('%Y-%m-%d %H:%M:%S')))
+            people = [{'username': r['username'], 'name': r['display_name']} for r in conn.execute(
+                'SELECT username,display_name FROM ario_live_people WHERE class_id=? AND meeting_id=? ORDER BY display_name',
+                (class_id, meeting['meeting_id'])).fetchall()]
+            after = max(0, int(request.args.get('after', 0) or 0))
+            chat_after = max(0, int(request.args.get('chat_after', 0) or 0))
+            events = conn.execute("SELECT id,sender,kind,payload FROM ario_live_events WHERE class_id=? AND meeting_id=? AND recipient=? AND id>? ORDER BY id LIMIT 100",
+                                  (class_id, meeting['meeting_id'], username, after)).fetchall()
+            chat = conn.execute("SELECT id,sender,display_name,kind,body FROM ario_live_chat WHERE class_id=? AND meeting_id=? AND id>? ORDER BY id LIMIT 60",
+                                (class_id, meeting['meeting_id'], chat_after)).fetchall()
+            conn.commit()
+            return {'active': True, 'people': people,
+                    'events': [{'id': r['id'], 'sender': r['sender'], 'kind': r['kind'], 'payload': json.loads(r['payload'])} for r in events],
+                    'chat': [{'id': r['id'], 'name': r['display_name'], 'kind': r['kind'], 'body': r['body']} for r in chat]}
+        finally:
+            conn.close()
+
+    if not request.is_json:
+        abort(400)
+    if not hmac.compare_digest(str(request.headers.get('X-CSRFToken', '')), str(session.get('_ario_school_csrf', ''))):
+        abort(400, description='اعتبار امنیتی درخواست معتبر نیست.')
+    payload = request.get_json(silent=True) or {}
+    action = str(payload.get('action', ''))
+    conn = _ario_live_class_db()
+    try:
+        meeting = conn.execute('SELECT meeting_id,host,active FROM ario_live_meetings WHERE class_id=?', (class_id,)).fetchone()
+        now = _school_now().strftime('%Y-%m-%d %H:%M:%S')
+        if action == 'start':
+            if role not in ('معلم',) and not _is_school_admin():
+                abort(403, description='فقط معلم یا مدیر می‌تواند جلسه را شروع کند.')
+            if meeting and meeting['active']:
+                share_url = request.url_root.rstrip('/') + '/school/class/' + __import__('urllib.parse').parse.quote(str(class_id), safe='') + '#arioLiveClass'
+                return {'ok': True, 'meeting': meeting['meeting_id'], 'share_url': share_url, 'already_active': True}
+            meeting_id = secrets.token_urlsafe(18)
+            conn.execute('INSERT OR REPLACE INTO ario_live_meetings(class_id,meeting_id,host,title,active,created_at) VALUES(?,?,?,?,1,?)',
+                         (class_id, meeting_id, username, str(payload.get('title', 'کلاس زنده'))[:100], now))
+            conn.execute('DELETE FROM ario_live_people WHERE class_id=?', (class_id,))
+            conn.execute('DELETE FROM ario_live_events WHERE class_id=?', (class_id,))
+            conn.execute('DELETE FROM ario_live_chat WHERE class_id=?', (class_id,))
+            conn.commit()
+            share_url = request.url_root.rstrip('/') + '/school/class/' + __import__('urllib.parse').parse.quote(str(class_id), safe='') + '#arioLiveClass'
+            return {'ok': True, 'meeting': meeting_id, 'share_url': share_url}
+        if action == 'join':
+            if not meeting or not meeting['active']:
+                abort(409, description='هنوز معلم یا مدیر جلسه را شروع نکرده است.')
+            conn.execute('INSERT OR REPLACE INTO ario_live_people(class_id,meeting_id,username,display_name,last_seen) VALUES(?,?,?,?,?)',
+                         (class_id, meeting['meeting_id'], username, display_name, now))
+            conn.commit()
+            share_url = request.url_root.rstrip('/') + '/school/class/' + __import__('urllib.parse').parse.quote(str(class_id), safe='') + '#arioLiveClass'
+            return {'ok': True, 'meeting': meeting['meeting_id'], 'share_url': share_url}
+        if not meeting or not meeting['active']:
+            abort(409, description='جلسه فعال نیست.')
+        meeting_id = meeting['meeting_id']
+        participant = conn.execute('SELECT 1 FROM ario_live_people WHERE class_id=? AND meeting_id=? AND username=?',
+                                   (class_id, meeting_id, username)).fetchone()
+        if action == 'end':
+            if role not in ('معلم',) and not _is_school_admin():
+                abort(403)
+            if username != meeting['host'] and not _is_school_admin():
+                abort(403)
+            conn.execute('UPDATE ario_live_meetings SET active=0 WHERE class_id=?', (class_id,))
+            conn.execute('DELETE FROM ario_live_people WHERE class_id=? AND meeting_id=?', (class_id, meeting_id))
+            conn.commit()
+            return {'ok': True}
+        if not participant:
+            abort(403, description='ابتدا باید به جلسه وارد شوید.')
+        if action == 'leave':
+            conn.execute('DELETE FROM ario_live_people WHERE class_id=? AND meeting_id=? AND username=?', (class_id, meeting_id, username))
+        elif action == 'signal':
+            recipient = str(payload.get('to', ''))
+            kind = str(payload.get('kind', ''))
+            target = conn.execute('SELECT 1 FROM ario_live_people WHERE class_id=? AND meeting_id=? AND username=?',
+                                  (class_id, meeting_id, recipient)).fetchone()
+            if not target or kind not in ('offer', 'answer', 'ice'):
+                abort(400)
+            encoded = json.dumps(payload.get('payload'), ensure_ascii=False)
+            if len(encoded) > 50000:
+                abort(413)
+            conn.execute('INSERT INTO ario_live_events(class_id,meeting_id,sender,recipient,kind,payload,created_at) VALUES(?,?,?,?,?,?,?)',
+                         (class_id, meeting_id, username, recipient, kind, encoded, now))
+        elif action == 'chat':
+            kind = str(payload.get('kind', 'text'))
+            body = str(payload.get('body', ''))
+            if kind == 'text':
+                body = body[:600]
+                if not body.strip(): abort(400)
+            elif kind == 'image':
+                if len(body) > 2100000 or not re.fullmatch(r'data:image/(?:png|jpeg|webp);base64,[A-Za-z0-9+/=]+', body):
+                    abort(400, description='تصویر معتبر نیست یا بیش از حد بزرگ است.')
+            elif kind == 'reaction':
+                if body not in ('😀','😂','👏','❤️','👍','🎉','🤔','🙌','😍','🔥','😮','💯'):
+                    abort(400, description='واکنش معتبر نیست.')
+            else:
+                abort(400)
+            conn.execute('INSERT INTO ario_live_chat(class_id,meeting_id,sender,display_name,kind,body,created_at) VALUES(?,?,?,?,?,?,?)',
+                         (class_id, meeting_id, username, display_name, kind, body, now))
+        else:
+            abort(400, description='عملیات ناشناخته است.')
+        conn.commit()
+        return {'ok': True}
+    finally:
+        conn.close()
+
+
 @app.route('/school/class/<class_id>')
 def ario_school_class(class_id):
     login_redirect = _school_require_login()
@@ -9235,7 +9528,7 @@ def ario_school_class(class_id):
         </style>
         </section>
         '''
-    content = f'''<main class="ario-school-wrap"><a class="ario-school-back" href="/school"><i class="fas fa-arrow-right"></i> بازگشت به مدرسه‌یار</a><section class="ario-school-hero"><span class="ario-school-eyebrow">CLASSROOM · ARIO SCHOOL</span><h1>{_school_html(_school_class_label(cls))}</h1><p>فضای اختصاصی کلاس برای حضور و غیاب، ارزیابی آموزشی، تکالیف و برنامه هفتگی.</p>{student_materials_html}<div class="ario-school-actions"><span class="ario-school-chip">{len(students)} دانش‌آموز</span><span class="ario-school-chip">{len(teacher_names)} دبیر از ۱۳</span></div></section>{actions}{teacher_manage}{roster_html}{admin_panels}</main>'''
+    content = f'''<main class="ario-school-wrap"><a class="ario-school-back" href="/school"><i class="fas fa-arrow-right"></i> بازگشت به مدرسه‌یار</a><section class="ario-school-hero"><span class="ario-school-eyebrow">CLASSROOM · ARIO SCHOOL</span><h1>{_school_html(_school_class_label(cls))}</h1><p>فضای اختصاصی کلاس برای حضور و غیاب، ارزیابی آموزشی، تکالیف و برنامه هفتگی.</p>{student_materials_html}<div class="ario-school-actions"><span class="ario-school-chip">{len(students)} دانش‌آموز</span><span class="ario-school-chip">{len(teacher_names)} دبیر از ۱۳</span></div></section>{_ario_live_class_panel(class_id, _school_class_label(cls), session.get('role', ''))}{actions}{teacher_manage}{roster_html}{admin_panels}</main>'''
     return _school_page(content, _school_class_label(cls), 'school')
 
 
