@@ -9144,12 +9144,25 @@ def _ario_live_class_context(class_id):
 
 def _ario_live_class_panel(class_id, class_label, role):
     can_host = role in ('معلم', 'مدیر مدرسه', 'مدیر سایت (شما)')
+    # WebRTC needs TURN as well as STUN for users behind restrictive NAT/firewalls.
+    # Keep credentials in server environment variables; never expose them in source code.
     try:
         ice_servers = json.loads(os.environ.get('ARIO_LIVE_ICE_SERVERS', '[]'))
-        if not isinstance(ice_servers, list) or not ice_servers:
-            raise ValueError('empty ICE server list')
+        if not isinstance(ice_servers, list):
+            ice_servers = []
     except Exception:
-        ice_servers = [{'urls': ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302']}]
+        ice_servers = []
+    if not ice_servers:
+        ice_servers = [{'urls': [
+            'stun:stun.l.google.com:19302',
+            'stun:stun1.l.google.com:19302',
+            'stun:stun.cloudflare.com:3478'
+        ]}]
+    turn_urls = [u.strip() for u in os.environ.get('ARIO_LIVE_TURN_URL', '').split(',') if u.strip()]
+    turn_user = os.environ.get('ARIO_LIVE_TURN_USERNAME', '').strip()
+    turn_pass = os.environ.get('ARIO_LIVE_TURN_PASSWORD', '').strip()
+    if turn_urls and turn_user and turn_pass:
+        ice_servers.append({'urls': turn_urls, 'username': turn_user, 'credential': turn_pass})
     config = json.dumps({
         'classId': class_id, 'classLabel': class_label,
         'role': role, 'username': session.get('username', ''), 'canHost': can_host,
@@ -9171,6 +9184,7 @@ def _ario_live_class_panel(class_id, class_label, role):
   <button type="button" id="arioLiveJoin" class="ario-live-primary" disabled>ورود به جلسه</button>
   <button type="button" id="arioLiveMic" disabled>🎙️ میکروفون</button>
   <button type="button" id="arioLiveCam" disabled>📷 دوربین</button>
+  <button type="button" id="arioLiveAudio" class="ario-live-audio-unlock" disabled>🔊 فعال‌کردن صدای دیگران</button>
   <button type="button" id="arioLiveScreen" disabled>🖥️ اشتراک صفحه</button>
   <button type="button" id="arioLiveLeave" class="ario-live-muted" disabled>خروج از جلسه</button>
   <label class="ario-live-bg-label">پس‌زمینه <select id="arioLiveBg" disabled><option value="none">واقعی</option><option value="blur">محو نرم تصویر</option><option value="warm">گرم</option><option value="cool">آبی</option><option value="dark">تیره</option></select></label>
@@ -9184,12 +9198,12 @@ def _ario_live_class_panel(class_id, class_label, role):
    <label class="ario-live-image-upload">🖼️ ارسال تصویر <input type="file" id="arioLiveImage" accept="image/png,image/jpeg,image/webp" hidden></label>
   </aside>
  </div>
- <p class="ario-live-privacy">دسترسی دوربین و میکروفون فقط پس از اجازه شما فعال می‌شود. دانش‌آموزان نمی‌توانند جلسه را شروع یا برای دیگران باز کنند.</p>
+ <p class="ario-live-privacy">برای نمایش تصویر، و برای شنیدن صدای دیگران پس از ورود دکمه «فعال‌کردن صدای دیگران» را بزنید. اتصال پایدار در شبکه‌های محدود به سرور TURN نیاز دارد. دسترسی کلاس فقط برای اعضای مجاز است.</p>
 </section>
 <style>
 .ario-live-panel{margin:28px 0;padding:clamp(16px,2.5vw,28px);border:1px solid rgba(113,181,255,.25);border-radius:25px;background:linear-gradient(145deg,#071a31,#0c2948 58%,#10223e);color:#edf6ff;box-shadow:0 24px 70px rgba(0,0,0,.22)}
 .ario-live-heading{display:flex;justify-content:space-between;gap:14px;align-items:flex-start;flex-wrap:wrap}.ario-live-heading h2{margin:7px 0;color:#fff}.ario-live-heading p,.ario-live-privacy,.ario-live-student-note{color:#a9c0d9}.ario-live-kicker{font-size:11px;letter-spacing:2px;color:#6ce0c1;font-weight:800}.ario-live-status{padding:8px 12px;border-radius:30px;background:#263d59;color:#b9d6f2;font-size:12px}
-.ario-live-hostbar,.ario-live-toolbar{display:flex;gap:9px;align-items:center;flex-wrap:wrap;margin:15px 0}.ario-live-hostbar input,.ario-live-chat-form input{min-width:140px;flex:1;padding:11px 13px;border-radius:12px;border:1px solid #355473;background:#0b2038;color:#fff}.ario-live-panel button,.ario-live-bg-label select{border:1px solid #385878;border-radius:12px;padding:10px 13px;background:#183653;color:#eff7ff;cursor:pointer}.ario-live-panel button:disabled{opacity:.38;cursor:not-allowed}.ario-live-panel .ario-live-primary{background:linear-gradient(120deg,#0d9b83,#2479c7);border:0;font-weight:800}.ario-live-panel .ario-live-danger{background:#762f42}.ario-live-muted{background:#33465b!important}.ario-live-bg-label{display:flex;gap:8px;align-items:center;color:#bed3e8;font-size:13px}
+.ario-live-hostbar,.ario-live-toolbar{display:flex;gap:9px;align-items:center;flex-wrap:wrap;margin:15px 0}.ario-live-hostbar input,.ario-live-chat-form input{min-width:140px;flex:1;padding:11px 13px;border-radius:12px;border:1px solid #355473;background:#0b2038;color:#fff}.ario-live-panel button,.ario-live-bg-label select{border:1px solid #385878;border-radius:12px;padding:10px 13px;background:#183653;color:#eff7ff;cursor:pointer}.ario-live-panel button:disabled{opacity:.38;cursor:not-allowed}.ario-live-panel .ario-live-audio-unlock{background:linear-gradient(120deg,#b7791f,#d69e2e);border:0;color:#17130a;font-weight:900}.ario-live-panel .ario-live-audio-unlock[aria-pressed="true"]{background:linear-gradient(120deg,#0d9b83,#2479c7);color:#fff}.ario-live-remote-audio{position:absolute;width:1px;height:1px;opacity:0;pointer-events:none}.ario-live-panel .ario-live-primary{background:linear-gradient(120deg,#0d9b83,#2479c7);border:0;font-weight:800}.ario-live-panel .ario-live-danger{background:#762f42}.ario-live-muted{background:#33465b!important}.ario-live-bg-label{display:flex;gap:8px;align-items:center;color:#bed3e8;font-size:13px}
 .ario-live-layout{display:grid;grid-template-columns:minmax(0,1.7fr) minmax(260px,.8fr);gap:15px}.ario-live-stage{min-width:0;min-height:330px;padding:10px;border-radius:18px;background:#030d19;border:1px solid #24405d}.ario-live-video-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:10px}.ario-live-tile{position:relative;overflow:hidden;min-height:190px;aspect-ratio:16/10;border-radius:15px;background:radial-gradient(circle at 30% 20%,#244c70,#101e35 65%);display:grid;place-items:center}.ario-live-tile video{width:100%;height:100%;object-fit:cover}.ario-live-tile video.ario-live-blur{filter:blur(2px) saturate(.9)}.ario-live-tile[data-bg="warm"]{background:linear-gradient(135deg,#754b39,#302c4c)}.ario-live-tile[data-bg="cool"]{background:linear-gradient(135deg,#14617b,#252f62)}.ario-live-tile[data-bg="dark"]{background:linear-gradient(135deg,#101522,#30384d)}.ario-live-avatar{font-size:48px}.ario-live-name{position:absolute;bottom:9px;right:10px;padding:6px 10px;border-radius:9px;background:#071523d9;color:white;font-size:12px}.ario-live-empty{padding:70px 15px;text-align:center;color:#91a9c4}.ario-live-share{display:flex;gap:9px;align-items:center;flex-wrap:wrap;padding:12px 14px;margin:12px 0;border:1px solid #2c5875;border-radius:15px;background:#0a2037}.ario-live-share[hidden]{display:none}.ario-live-share span{font-weight:800;color:#a9e8dc}.ario-live-share input{flex:1;min-width:220px;padding:10px;border-radius:10px;border:1px solid #365777;background:#061629;color:#eaf6ff;direction:ltr;text-align:left}.ario-live-share small{width:100%;color:#91a9c4}.ario-live-reaction-layer{position:absolute;inset:0;display:grid;place-items:center;pointer-events:none;z-index:5}.ario-live-reaction{font-size:clamp(64px,12vw,120px);filter:drop-shadow(0 8px 18px #0009);animation:arioLivePop 1.8s ease-out forwards}.ario-live-stage{position:relative}.ario-live-reaction-name{position:absolute;top:16px;left:50%;transform:translateX(-50%);padding:7px 12px;border-radius:20px;background:#071523d9;color:#fff;white-space:nowrap;animation:arioLiveFade 1.8s ease-out forwards}@keyframes arioLivePop{0%{opacity:0;transform:scale(.35) translateY(30px)}18%{opacity:1;transform:scale(1.2)}35%{transform:scale(1)}80%{opacity:1}100%{opacity:0;transform:scale(.8) translateY(-45px)}}@keyframes arioLiveFade{0%,70%{opacity:1}100%{opacity:0}}
 .ario-live-chat{display:flex;flex-direction:column;min-height:330px;max-height:510px;border:1px solid #284663;border-radius:18px;background:#0a1d33;overflow:hidden}.ario-live-chat-head{display:flex;justify-content:space-between;padding:14px;border-bottom:1px solid #29445f}.ario-live-chat-head span{color:#91b2d2;font-size:12px}.ario-live-messages{flex:1;overflow:auto;padding:12px;display:flex;flex-direction:column;gap:9px}.ario-live-message{padding:9px 11px;border-radius:12px;background:#152f4b;overflow-wrap:anywhere}.ario-live-message small{display:block;color:#7fd9c5;margin-bottom:4px}.ario-live-message img{display:block;max-width:100%;max-height:190px;border-radius:9px;margin-top:6px}.ario-live-emojis{display:flex;flex-wrap:wrap;gap:3px;padding:5px 10px}.ario-live-emojis button{padding:5px 7px;background:#203d5b}.ario-live-chat-form{display:flex;gap:6px;padding:8px}.ario-live-chat-form input{min-width:0}.ario-live-chat-form button{background:#0d9b83;border:0}.ario-live-image-upload{padding:8px 13px;color:#9bd9ff;cursor:pointer;font-size:13px}.ario-live-privacy{font-size:12px;margin:12px 0 0}
 @media(max-width:780px){.ario-live-layout{grid-template-columns:minmax(0,1fr)}.ario-live-chat{max-height:390px}.ario-live-stage{min-height:230px}.ario-live-tile{min-height:150px}}
@@ -9242,15 +9256,63 @@ def _ario_live_class_panel(class_id, class_label, role):
  const cfg=__CONFIG__, $=id=>document.getElementById(id);
  const status=$('arioLiveStatus'), videos=$('arioLiveVideos'), messages=$('arioLiveMessages');
  let joined=false, meeting='', stream=null, screenStream=null, timer=null, lastEvent=0,lastChat=0;
- const peers=new Map(), remoteStreams=new Map(), pendingIce=new Map(), peerNames=new Map(), seen=new Set();
- let pollBusy=false;
+ const peers=new Map(), remoteStreams=new Map(), remoteAudio=new Map(), pendingIce=new Map(), peerNames=new Map(), seen=new Set();
+ let pollBusy=false, audioUnlocked=false;
  const api='/school/class/'+encodeURIComponent(cfg.classId)+'/live';
  const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
  async function call(action,data={}){const r=await fetch(api,{method:'POST',headers:{'Content-Type':'application/json','X-CSRFToken':cfg.csrf},body:JSON.stringify({action,...data})});const j=await r.json().catch(()=>({}));if(!r.ok)throw Error(j.error||'درخواست انجام نشد');return j;}
  function say(s){status.textContent=s;}
  function tile(id,name,local=false){let el=document.getElementById('arioLiveTile-'+CSS.escape(id));if(el)return el;el=document.createElement('div');el.className='ario-live-tile';el.id='arioLiveTile-'+id;el.innerHTML='<div class="ario-live-avatar">👤</div><span class="ario-live-name">'+esc(name)+(local?' · شما':'')+'</span>';videos.querySelector('.ario-live-empty')?.remove();videos.appendChild(el);return el;}
- function attachVideo(id,name,media,local=false){const el=tile(id,name,local);let v=el.querySelector('video');if(!v){v=document.createElement('video');v.autoplay=true;v.playsInline=true;v.setAttribute('playsinline','');v.setAttribute('webkit-playsinline','');v.muted=local;v.controls=false;el.appendChild(v);}v.muted=local;v.autoplay=true;v.srcObject=media;const play=()=>v.play().catch(err=>{console.warn('[ARIO LIVE] media playback blocked',id,err);if(!local)say('برای شنیدن صدای کلاس، یک‌بار روی تصویر یکی از اعضا کلیک کنید.');});v.onloadedmetadata=play;v.oncanplay=play;play();const avatar=el.querySelector('.ario-live-avatar');const hasVideo=media.getVideoTracks().some(t=>t.readyState==='live'&&t.enabled);if(avatar)avatar.style.display=hasVideo?'none':'grid';return v;}
- videos.addEventListener('click',e=>{const v=e.target.closest('.ario-live-tile')?.querySelector('video');if(v){v.muted=false;v.play().catch(()=>{});}});
+ function attachVideo(id,name,media,local=false){
+  const el=tile(id,name,local);
+  let v=el.querySelector('video');
+  if(!v){
+   v=document.createElement('video');
+   v.autoplay=true;v.playsInline=true;
+   v.setAttribute('playsinline','');v.setAttribute('webkit-playsinline','');
+   v.controls=false;el.appendChild(v);
+  }
+  // Always mute the video element. A separate audio element carries remote sound.
+  // This allows browsers to autoplay the remote picture without blocking the whole stream.
+  v.muted=true;v.autoplay=true;
+  if(v.srcObject!==media)v.srcObject=media;
+  const play=()=>v.play().catch(err=>console.warn('[ARIO LIVE] remote video playback blocked',id,err));
+  v.onloadedmetadata=play;v.oncanplay=play;play();
+  const avatar=el.querySelector('.ario-live-avatar');
+  const hasVideo=media.getVideoTracks().some(t=>t.readyState==='live'&&t.enabled);
+  if(avatar)avatar.style.display=hasVideo?'none':'grid';
+  return v;
+ }
+ function attachRemoteAudio(id,media){
+  let audio=remoteAudio.get(id);
+  if(!audio){
+   audio=document.createElement('audio');
+   audio.className='ario-live-remote-audio';
+   audio.autoplay=true;audio.playsInline=true;
+   audio.setAttribute('playsinline','');
+   audio.dataset.peer=id;
+   $('arioLiveClass').appendChild(audio);
+   remoteAudio.set(id,audio);
+  }
+  if(audio.srcObject!==media)audio.srcObject=media;
+  audio.muted=!audioUnlocked;
+  if(audioUnlocked)audio.play().catch(err=>console.warn('[ARIO LIVE] remote audio playback blocked',id,err));
+  return audio;
+ }
+ async function unlockRemoteAudio(){
+  audioUnlocked=true;
+  const button=$('arioLiveAudio');
+  if(button){button.disabled=false;button.setAttribute('aria-pressed','true');button.textContent='🔊 صدای دیگران فعال است';}
+  const attempts=[];
+  remoteAudio.forEach((audio,id)=>{
+   audio.muted=false;
+   attempts.push(audio.play().catch(err=>{console.warn('[ARIO LIVE] audio unlock failed',id,err);return false;}));
+  });
+  await Promise.all(attempts);
+  say('صدای دریافتی کلاس فعال شد.');
+ }
+ $('arioLiveAudio').addEventListener('click',unlockRemoteAudio);
+ videos.addEventListener('click',()=>{if(!audioUnlocked)unlockRemoteAudio();});
  function showReaction(item){const layer=$('arioLiveReactionLayer');if(!layer)return;const el=document.createElement('div');el.className='ario-live-reaction';el.textContent=item.body;const who=document.createElement('div');who.className='ario-live-reaction-name';who.textContent=(item.name||'یکی از اعضای کلاس')+' واکنش نشان داد';layer.append(el,who);setTimeout(()=>{el.remove();who.remove();},1900);}
  function showShare(url){if(!url)return;$('arioLiveShareUrl').value=url;$('arioLiveShare').hidden=false;}
  function showChat(item){if(seen.has(item.id))return;seen.add(item.id);if(item.kind==='reaction'){showReaction(item);return;}const d=document.createElement('div');d.className='ario-live-message';d.innerHTML='<small>'+esc(item.name||'کاربر')+'</small>'+ (item.kind==='image'?'<img alt="تصویر ارسالی" src="'+esc(item.body)+'">':esc(item.body));messages.appendChild(d);messages.scrollTop=messages.scrollHeight;}
@@ -9268,6 +9330,24 @@ def _ario_live_class_panel(class_id, class_label, role):
   }catch(e){say(e.message||'در حال اتصال مجدد…');}finally{pollBusy=false;}
  }
  async function flushIce(id,pc){const queue=pendingIce.get(id)||[];pendingIce.delete(id);for(const candidate of queue){try{await pc.addIceCandidate(candidate);}catch(err){console.warn('queued ICE candidate',err);}}}
+ async function sendDescription(id,pc,iceRestart=false){
+  if(pc.signalingState!=='stable')return false;
+  const offer=await pc.createOffer(iceRestart?{iceRestart:true}:{});
+  await pc.setLocalDescription(offer);
+  await call('signal',{to:id,kind:'offer',payload:pc.localDescription.toJSON()});
+  pc.__arioOfferSentAt=Date.now();
+  return true;
+ }
+ async function restartPeer(id,pc){
+  if(!pc||pc.signalingState!=='stable'||pc.connectionState==='closed')return;
+  if(String(cfg.username)>=String(id))return;
+  if(Date.now()-(pc.__arioRestartAt||0)<10000)return;
+  pc.__arioRestartAt=Date.now();
+  try{
+   say('در حال بازسازی مسیر ارتباط با '+(peerNames.get(id)||'عضو کلاس')+'…');
+   await sendDescription(id,pc,true);
+  }catch(err){console.warn('[ARIO LIVE] ICE restart failed',id,err);}
+ }
  async function ensurePeer(id,name){
   if(name)peerNames.set(id,name);
   if(!stream)return null;
@@ -9276,47 +9356,58 @@ def _ario_live_class_panel(class_id, class_label, role):
    const servers=Array.isArray(cfg.iceServers)&&cfg.iceServers.length?cfg.iceServers:[
     {urls:['stun:stun.l.google.com:19302','stun:stun1.l.google.com:19302','stun:stun.cloudflare.com:3478']}
    ];
-   pc=new RTCPeerConnection({iceServers:servers,bundlePolicy:'max-bundle'});
+   pc=new RTCPeerConnection({iceServers:servers,bundlePolicy:'max-bundle',rtcpMuxPolicy:'require'});
    peers.set(id,pc);
-   stream.getTracks().forEach(t=>pc.addTrack(t,stream));
-   pc.onicecandidate=e=>{if(e.candidate)call('signal',{to:id,kind:'ice',payload:e.candidate.toJSON()}).catch(err=>console.warn('ICE send failed',err));};
+   stream.getTracks().forEach(track=>pc.addTrack(track,stream));
+   pc.onicecandidate=e=>{
+    if(e.candidate)call('signal',{to:id,kind:'ice',payload:e.candidate.toJSON()})
+     .catch(err=>console.warn('[ARIO LIVE] ICE candidate delivery failed',id,err));
+   };
+   pc.onicecandidateerror=e=>console.warn('[ARIO LIVE] ICE candidate error',id,e.errorCode,e.errorText,e.url);
    pc.ontrack=e=>{
     let media=remoteStreams.get(id);
     if(!media){media=new MediaStream();remoteStreams.set(id,media);}
     const incoming=e.streams&&e.streams[0]?e.streams[0].getTracks():[e.track];
-    incoming.forEach(t=>{if(!media.getTracks().some(x=>x.id===t.id))media.addTrack(t);});
+    incoming.forEach(track=>{
+     if(!media.getTracks().some(existing=>existing.id===track.id))media.addTrack(track);
+    });
     attachVideo(id,peerNames.get(id)||name||id,media,false);
+    attachRemoteAudio(id,media);
+    e.track.onunmute=()=>{
+     attachVideo(id,peerNames.get(id)||name||id,media,false);
+     attachRemoteAudio(id,media);
+    };
    };
    pc.onconnectionstatechange=()=>{
     console.info('[ARIO LIVE] peer',id,'connection:',pc.connectionState);
     if(pc.connectionState==='failed'){
-     say('ارتباط با '+(peerNames.get(id)||'یکی از اعضا')+' برقرار نشد؛ در حال تلاش مجدد…');
-     try{pc.restartIce();}catch(_){}
+     say('اتصال با '+(peerNames.get(id)||'عضو کلاس')+' ناموفق بود؛ تلاش مجدد…');
+     restartPeer(id,pc);
     }else if(pc.connectionState==='connected'){
-     say('تصویر و صدای اعضا متصل شد.');
+     say('تصویر اعضا متصل شد؛ برای شنیدن صدا دکمه فعال‌کردن صدا را بزنید.');
     }else if(pc.connectionState==='disconnected'){
-     say('ارتباط شبکه ناپایدار است؛ در حال اتصال مجدد…');
+     say('شبکه ناپایدار است؛ اتصال مجدد در حال انجام است…');
+     setTimeout(()=>{if(pc.connectionState==='disconnected')restartPeer(id,pc);},2500);
     }else if(pc.connectionState==='closed'){
      document.getElementById('arioLiveTile-'+id)?.remove();
+     const audio=remoteAudio.get(id);if(audio){audio.pause();audio.srcObject=null;audio.remove();remoteAudio.delete(id);}
     }
    };
-   pc.oniceconnectionstatechange=()=>console.info('[ARIO LIVE] peer',id,'ICE:',pc.iceConnectionState);
+   pc.oniceconnectionstatechange=()=>{
+    console.info('[ARIO LIVE] peer',id,'ICE:',pc.iceConnectionState);
+    if(pc.iceConnectionState==='failed')restartPeer(id,pc);
+   };
   }
-  // Only one side creates offers. Retry a failed signaling delivery instead of
-  // leaving a permanently-created peer connection with no remote description.
+  // Deterministic offerer: exactly one participant initiates each pair.
   const isOfferer=String(cfg.username)<String(id);
-  if(isOfferer && pc.signalingState==='stable' && !pc.remoteDescription){
-   try{
-    const offer=await pc.createOffer();
-    await pc.setLocalDescription(offer);
-    await call('signal',{to:id,kind:'offer',payload:pc.localDescription.toJSON()});
-    pc.__arioOfferSentAt=Date.now();
-   }catch(err){
-    console.warn('[ARIO LIVE] offer failed',id,err);
+  if(isOfferer&&pc.signalingState==='stable'&&!pc.remoteDescription){
+   try{await sendDescription(id,pc,false);}
+   catch(err){
+    console.warn('[ARIO LIVE] initial offer failed',id,err);
     try{if(pc.signalingState==='have-local-offer')await pc.setLocalDescription({type:'rollback'});}catch(_){}
     throw err;
    }
-  }else if(isOfferer && pc.signalingState==='have-local-offer' &&
+  }else if(isOfferer&&pc.signalingState==='have-local-offer'&&
            Date.now()-(pc.__arioOfferSentAt||0)>3500){
    try{
     await call('signal',{to:id,kind:'offer',payload:pc.localDescription.toJSON()});
@@ -9334,9 +9425,15 @@ def _ario_live_class_panel(class_id, class_label, role):
  }
  async function join(){
   try{const j=await call('join');meeting=j.meeting;if(j.share_url)showShare(j.share_url);joined=true;lastEvent=0;lastChat=0;
-   stream=await navigator.mediaDevices.getUserMedia({audio:true,video:{width:{ideal:1280},height:{ideal:720},facingMode:'user'}});
+   stream=await navigator.mediaDevices.getUserMedia({
+    audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true},
+    video:{width:{ideal:1280,max:1920},height:{ideal:720,max:1080},frameRate:{ideal:24,max:30},facingMode:'user'}
+   });
+   if(!stream.getAudioTracks().length)throw new Error('میکروفون فعال نشد؛ مجوز میکروفون مرورگر را بررسی کنید.');
+   if(!stream.getVideoTracks().length)throw new Error('دوربین فعال نشد؛ مجوز دوربین مرورگر را بررسی کنید.');
    attachVideo(cfg.username,'شما',stream,true);
-   ['arioLiveMic','arioLiveCam','arioLiveScreen','arioLiveLeave','arioLiveBg'].forEach(id=>$(id).disabled=false);
+   ['arioLiveMic','arioLiveCam','arioLiveAudio','arioLiveScreen','arioLiveLeave','arioLiveBg'].forEach(id=>$(id).disabled=false);
+   audioUnlocked=false;$('arioLiveAudio').setAttribute('aria-pressed','false');$('arioLiveAudio').textContent='🔊 فعال‌کردن صدای دیگران';
    $('arioLiveJoin').disabled=true;if($('arioLiveStart'))$('arioLiveStart').hidden=true;if($('arioLiveEnd'))$('arioLiveEnd').hidden=false;
    say('به جلسه وصل شدید');await poll();timer=setInterval(poll,1100);
   }catch(e){joined=false;try{await call('leave');}catch(_){}say(e.message||'دسترسی دوربین/میکروفون داده نشد.');}
@@ -9344,10 +9441,11 @@ def _ario_live_class_panel(class_id, class_label, role):
  async function leave(send=true){
   joined=false;if(timer)clearInterval(timer);timer=null;
   peers.forEach(pc=>pc.close());peers.clear();remoteStreams.clear();pendingIce.clear();peerNames.clear();
+  remoteAudio.forEach(audio=>{try{audio.pause();audio.srcObject=null;audio.remove();}catch(_){}});remoteAudio.clear();audioUnlocked=false;
   if(stream)stream.getTracks().forEach(t=>t.stop());stream=null;
   if(screenStream)screenStream.getTracks().forEach(t=>t.stop());screenStream=null;
   videos.innerHTML='<div class="ario-live-empty">از جلسه خارج شدید.</div>';
-  ['arioLiveMic','arioLiveCam','arioLiveScreen','arioLiveLeave','arioLiveBg'].forEach(id=>$(id).disabled=true);
+  ['arioLiveMic','arioLiveCam','arioLiveAudio','arioLiveScreen','arioLiveLeave','arioLiveBg'].forEach(id=>$(id).disabled=true);
   $('arioLiveJoin').disabled=false;if($('arioLiveStart'))$('arioLiveStart').hidden=false;if($('arioLiveEnd'))$('arioLiveEnd').hidden=true;
   if(send)try{await call('leave');}catch(_){}say('خارج از جلسه');
  }
