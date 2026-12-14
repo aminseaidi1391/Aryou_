@@ -9195,6 +9195,46 @@ def _ario_live_class_panel(class_id, class_label, role):
 @media(max-width:780px){.ario-live-layout{grid-template-columns:minmax(0,1fr)}.ario-live-chat{max-height:390px}.ario-live-stage{min-height:230px}.ario-live-tile{min-height:150px}}
 @media(max-width:760px){.ario-live-panel{margin:16px 0;padding:13px;border-radius:18px;min-width:0;overflow:hidden}.ario-live-heading{display:grid;grid-template-columns:minmax(0,1fr);gap:9px}.ario-live-heading h2{font-size:1.12rem;line-height:1.7;overflow-wrap:anywhere}.ario-live-heading p{font-size:.78rem;line-height:1.9}.ario-live-status{justify-self:start;max-width:100%;white-space:normal}.ario-live-hostbar{display:grid;grid-template-columns:minmax(0,1fr);gap:8px}.ario-live-hostbar input,.ario-live-hostbar button{width:100%;min-width:0;min-height:43px}.ario-live-toolbar{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}.ario-live-toolbar>button,.ario-live-bg-label{min-width:0;width:100%;justify-content:center;font-size:.75rem;padding:10px 7px}.ario-live-bg-label{grid-column:1/-1;flex-wrap:wrap}.ario-live-bg-label select{flex:1;min-width:0}.ario-live-share{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:7px}.ario-live-share span,.ario-live-share small{grid-column:1/-1;overflow-wrap:anywhere}.ario-live-share input{width:100%;min-width:0;max-width:100%;font-size:.72rem}.ario-live-share button{white-space:nowrap;padding-inline:9px}.ario-live-layout,.ario-live-stage,.ario-live-chat{min-width:0;width:100%}.ario-live-video-grid{grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr));gap:7px}.ario-live-tile{min-width:0;min-height:155px;aspect-ratio:4/3}.ario-live-tile video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}.ario-live-name{max-width:calc(100% - 16px);overflow-wrap:anywhere}.ario-live-chat{max-height:360px}.ario-live-chat-form{min-width:0}.ario-live-chat-form input{width:100%;font-size:16px}.ario-live-chat-form button{flex:0 0 auto}.ario-live-emojis{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:3px}.ario-live-emojis button{min-width:0;padding:6px 1px;font-size:1rem}.ario-live-image-upload{padding:10px}.ario-live-privacy{line-height:1.9}}
 @media(max-width:420px){.ario-live-toolbar{grid-template-columns:1fr 1fr}.ario-live-video-grid{grid-template-columns:minmax(0,1fr)}.ario-live-tile{min-height:190px}.ario-live-emojis{grid-template-columns:repeat(4,minmax(0,1fr))}}
+
+/* ARIO LIVE premium visual refresh — Meet/Skype-inspired, original styling */
+.ario-live-panel{position:relative;isolation:isolate;margin:30px 0;padding:clamp(18px,2.7vw,32px);border:1px solid rgba(125,190,255,.24);border-radius:30px;background:radial-gradient(ellipse at 8% 0%,rgba(38,132,190,.22),transparent 36%),radial-gradient(ellipse at 100% 18%,rgba(23,180,155,.16),transparent 34%),linear-gradient(145deg,#071426 0%,#0a2039 48%,#101b35 100%);box-shadow:0 28px 90px rgba(1,8,20,.34),inset 0 1px 0 rgba(255,255,255,.07);overflow:hidden}
+.ario-live-panel:before{content:"";position:absolute;inset:0;z-index:-1;pointer-events:none;background:linear-gradient(115deg,transparent 0 42%,rgba(255,255,255,.025) 50%,transparent 58%)}
+.ario-live-heading{align-items:center;padding:2px 2px 18px;border-bottom:1px solid rgba(170,205,238,.13)}
+.ario-live-heading h2{font-size:clamp(1.25rem,2.2vw,1.75rem);letter-spacing:-.4px;font-weight:900}
+.ario-live-heading p{font-size:.9rem;line-height:1.9;margin:5px 0 0;color:#b4c9df}
+.ario-live-kicker{display:inline-flex;align-items:center;gap:8px;padding:6px 10px;border:1px solid rgba(108,224,193,.2);border-radius:30px;background:rgba(35,171,145,.09);font-size:10px;letter-spacing:1.7px}
+.ario-live-kicker:before{content:"";width:7px;height:7px;border-radius:50%;background:#55e4b8;box-shadow:0 0 0 4px rgba(85,228,184,.12),0 0 15px #55e4b8}
+.ario-live-status{display:inline-flex;align-items:center;gap:8px;padding:9px 13px;border:1px solid rgba(161,194,226,.16);background:rgba(255,255,255,.055);backdrop-filter:blur(12px);font-weight:750}
+.ario-live-status:before{content:"";width:8px;height:8px;border-radius:50%;background:#f2bd62;box-shadow:0 0 0 4px rgba(242,189,98,.12)}
+.ario-live-hostbar,.ario-live-toolbar{gap:10px;margin:17px 0}
+.ario-live-panel button,.ario-live-bg-label select{min-height:42px;border:1px solid rgba(150,190,225,.19);border-radius:14px;padding:10px 15px;background:linear-gradient(180deg,rgba(42,73,105,.88),rgba(23,48,75,.95));box-shadow:0 5px 14px rgba(0,0,0,.12);font-weight:750;transition:transform .18s ease,border-color .18s ease,filter .18s ease,box-shadow .18s ease}
+.ario-live-panel button:not(:disabled):hover{transform:translateY(-2px);border-color:rgba(119,214,220,.55);filter:brightness(1.12);box-shadow:0 9px 22px rgba(0,0,0,.2)}
+.ario-live-panel button:focus-visible,.ario-live-bg-label select:focus-visible{outline:3px solid rgba(75,211,190,.7);outline-offset:2px}
+.ario-live-panel .ario-live-primary{background:linear-gradient(120deg,#0da88f,#267fce);box-shadow:0 8px 24px rgba(19,147,166,.23)}
+.ario-live-panel .ario-live-danger{background:linear-gradient(120deg,#a43c54,#702c48)}
+.ario-live-toolbar{padding:12px;border:1px solid rgba(142,180,216,.12);border-radius:20px;background:rgba(4,16,30,.38);backdrop-filter:blur(12px)}
+.ario-live-layout{grid-template-columns:minmax(0,1.85fr) minmax(275px,.72fr);gap:16px;align-items:stretch}
+.ario-live-stage{min-height:440px;padding:12px;border-radius:23px;border:1px solid rgba(122,171,213,.2);background:radial-gradient(ellipse at 50% 0%,#142d49,#050d19 70%);box-shadow:inset 0 1px 0 rgba(255,255,255,.045)}
+.ario-live-video-grid{grid-template-columns:repeat(auto-fit,minmax(min(230px,100%),1fr));gap:12px;align-content:center;min-height:410px}
+.ario-live-tile{min-height:205px;aspect-ratio:16/10;border:1px solid rgba(169,205,238,.18);border-radius:19px;background:radial-gradient(circle at 30% 20%,#315c7e,#14243b 68%);box-shadow:0 12px 28px rgba(0,0,0,.25);transition:border-color .2s ease,transform .2s ease}
+.ario-live-tile:hover{border-color:rgba(107,221,204,.6);transform:translateY(-2px)}
+.ario-live-tile video{object-fit:cover;background:#091525}
+.ario-live-avatar{width:76px;height:76px;display:grid;place-items:center;border:1px solid rgba(255,255,255,.2);border-radius:24px;background:linear-gradient(145deg,rgba(103,164,211,.28),rgba(44,79,119,.24));box-shadow:0 12px 30px #0004;font-size:39px}
+.ario-live-name{right:12px;bottom:12px;display:inline-flex;align-items:center;gap:7px;padding:7px 11px;border:1px solid rgba(255,255,255,.12);border-radius:12px;background:rgba(3,12,23,.76);backdrop-filter:blur(12px);font-weight:750}
+.ario-live-empty{min-height:390px;display:grid;place-content:center;gap:10px;color:#9db5cf;font-size:.95rem}
+.ario-live-chat{min-height:440px;max-height:620px;border:1px solid rgba(134,177,218,.19);border-radius:23px;background:linear-gradient(180deg,rgba(13,34,57,.98),rgba(7,23,41,.98));box-shadow:0 14px 35px rgba(0,0,0,.16)}
+.ario-live-chat-head{padding:17px;border-bottom:1px solid rgba(164,196,225,.13)}
+.ario-live-chat-head b{font-size:.98rem}.ario-live-chat-head span{padding:4px 9px;border-radius:20px;background:rgba(55,186,157,.1);color:#8ce8cf}
+.ario-live-messages{gap:11px;padding:15px}.ario-live-message{border:1px solid rgba(156,190,221,.09);border-radius:14px;background:linear-gradient(120deg,rgba(33,62,91,.86),rgba(21,45,70,.9));line-height:1.8}
+.ario-live-message small{font-weight:800;color:#83e1ca}
+.ario-live-emojis{gap:5px;padding:8px 12px}.ario-live-emojis button{min-width:35px;min-height:35px;padding:5px;border-radius:11px;font-size:18px;background:rgba(44,76,108,.72)}
+.ario-live-chat-form{padding:10px 12px}.ario-live-chat-form input{border-radius:14px;background:#07172a;border-color:rgba(145,185,220,.2)}.ario-live-chat-form button{background:linear-gradient(120deg,#0ca88f,#237cc6)}
+.ario-live-image-upload{display:flex;align-items:center;gap:8px;margin:0 12px 12px;padding:10px 13px;border:1px dashed rgba(128,191,224,.28);border-radius:13px;background:rgba(54,111,153,.09)}
+.ario-live-share{border-color:rgba(91,209,190,.24);border-radius:17px;background:linear-gradient(100deg,rgba(11,48,62,.72),rgba(11,34,57,.8));padding:14px}
+.ario-live-privacy{margin-top:16px;padding:11px 14px;border:1px solid rgba(150,185,216,.1);border-radius:13px;background:rgba(255,255,255,.025);line-height:1.9}
+@media(max-width:900px){.ario-live-layout{grid-template-columns:minmax(0,1fr)}.ario-live-chat{min-height:320px;max-height:430px}.ario-live-stage{min-height:320px}.ario-live-video-grid{min-height:290px}}
+@media(max-width:600px){.ario-live-panel{margin:14px 0;padding:12px;border-radius:20px}.ario-live-heading{gap:10px;padding-bottom:13px}.ario-live-heading h2{font-size:1.08rem}.ario-live-heading p{font-size:.76rem}.ario-live-toolbar{padding:9px;border-radius:16px;grid-template-columns:repeat(2,minmax(0,1fr))}.ario-live-toolbar>button{min-height:44px;font-size:.75rem;padding:9px 6px}.ario-live-bg-label{grid-column:1/-1}.ario-live-stage{min-height:250px;padding:8px;border-radius:17px}.ario-live-video-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:7px;min-height:220px}.ario-live-tile{min-height:120px;aspect-ratio:4/3;border-radius:13px}.ario-live-avatar{width:55px;height:55px;border-radius:18px;font-size:29px}.ario-live-name{right:6px;bottom:6px;max-width:calc(100% - 12px);font-size:10px;padding:5px 7px}.ario-live-empty{min-height:220px;font-size:.82rem}.ario-live-chat{min-height:300px;max-height:380px;border-radius:17px}.ario-live-chat-head{padding:12px}.ario-live-messages{padding:10px}.ario-live-emojis{justify-content:space-between}.ario-live-emojis button{flex:1;min-width:0}.ario-live-share{grid-template-columns:minmax(0,1fr);padding:11px}.ario-live-share input{width:100%;min-width:0}.ario-live-share button{width:100%}.ario-live-privacy{font-size:11px;padding:9px 10px}}
+@media(prefers-reduced-motion:reduce){.ario-live-panel *{scroll-behavior:auto!important;animation-duration:.01ms!important;transition-duration:.01ms!important}}
 </style>
 <script>
 (function(){
@@ -9209,7 +9249,8 @@ def _ario_live_class_panel(class_id, class_label, role):
  async function call(action,data={}){const r=await fetch(api,{method:'POST',headers:{'Content-Type':'application/json','X-CSRFToken':cfg.csrf},body:JSON.stringify({action,...data})});const j=await r.json().catch(()=>({}));if(!r.ok)throw Error(j.error||'درخواست انجام نشد');return j;}
  function say(s){status.textContent=s;}
  function tile(id,name,local=false){let el=document.getElementById('arioLiveTile-'+CSS.escape(id));if(el)return el;el=document.createElement('div');el.className='ario-live-tile';el.id='arioLiveTile-'+id;el.innerHTML='<div class="ario-live-avatar">👤</div><span class="ario-live-name">'+esc(name)+(local?' · شما':'')+'</span>';videos.querySelector('.ario-live-empty')?.remove();videos.appendChild(el);return el;}
- function attachVideo(id,name,media,local=false){const el=tile(id,name,local);let v=el.querySelector('video');if(!v){v=document.createElement('video');v.autoplay=true;v.playsInline=true;v.setAttribute('playsinline','');v.muted=local;v.controls=false;el.appendChild(v);}v.muted=local;v.srcObject=media;const play=()=>v.play().catch(()=>{});v.onloadedmetadata=play;play();const avatar=el.querySelector('.ario-live-avatar');if(media.getVideoTracks().some(t=>t.readyState==='live'&&t.enabled)){if(avatar)avatar.style.display='none';}return v;}
+ function attachVideo(id,name,media,local=false){const el=tile(id,name,local);let v=el.querySelector('video');if(!v){v=document.createElement('video');v.autoplay=true;v.playsInline=true;v.setAttribute('playsinline','');v.setAttribute('webkit-playsinline','');v.muted=local;v.controls=false;el.appendChild(v);}v.muted=local;v.autoplay=true;v.srcObject=media;const play=()=>v.play().catch(err=>{console.warn('[ARIO LIVE] media playback blocked',id,err);if(!local)say('برای شنیدن صدای کلاس، یک‌بار روی تصویر یکی از اعضا کلیک کنید.');});v.onloadedmetadata=play;v.oncanplay=play;play();const avatar=el.querySelector('.ario-live-avatar');const hasVideo=media.getVideoTracks().some(t=>t.readyState==='live'&&t.enabled);if(avatar)avatar.style.display=hasVideo?'none':'grid';return v;}
+ videos.addEventListener('click',e=>{const v=e.target.closest('.ario-live-tile')?.querySelector('video');if(v){v.muted=false;v.play().catch(()=>{});}});
  function showReaction(item){const layer=$('arioLiveReactionLayer');if(!layer)return;const el=document.createElement('div');el.className='ario-live-reaction';el.textContent=item.body;const who=document.createElement('div');who.className='ario-live-reaction-name';who.textContent=(item.name||'یکی از اعضای کلاس')+' واکنش نشان داد';layer.append(el,who);setTimeout(()=>{el.remove();who.remove();},1900);}
  function showShare(url){if(!url)return;$('arioLiveShareUrl').value=url;$('arioLiveShare').hidden=false;}
  function showChat(item){if(seen.has(item.id))return;seen.add(item.id);if(item.kind==='reaction'){showReaction(item);return;}const d=document.createElement('div');d.className='ario-live-message';d.innerHTML='<small>'+esc(item.name||'کاربر')+'</small>'+ (item.kind==='image'?'<img alt="تصویر ارسالی" src="'+esc(item.body)+'">':esc(item.body));messages.appendChild(d);messages.scrollTop=messages.scrollHeight;}
@@ -9219,7 +9260,7 @@ def _ario_live_class_panel(class_id, class_label, role):
    if(!j.active){say('جلسه پایان یافته است');leave(false);return;}
    $('arioLivePeopleCount').textContent=j.people.length+' نفر';
    const activeIds=new Set(j.people.map(p=>p.username));
-   j.people.forEach(person=>{if(person.username!==cfg.username){peerNames.set(person.username,person.name);ensurePeer(person.username,person.name).catch(err=>console.warn('peer setup',err));}});
+   j.people.forEach(person=>{if(person.username!==cfg.username){peerNames.set(person.username,person.name);ensurePeer(person.username,person.name).catch(err=>console.warn('[ARIO LIVE] peer setup',person.username,err));}});
    for(const [id,pc] of peers){if(!activeIds.has(id)){pc.close();peers.delete(id);remoteStreams.delete(id);pendingIce.delete(id);document.getElementById('arioLiveTile-'+id)?.remove();}}
    for(const e of j.events){lastEvent=Math.max(lastEvent,e.id);await handleSignal(e);}
    j.chat.forEach(m=>{lastChat=Math.max(lastChat,m.id);showChat(m);});
@@ -9228,13 +9269,60 @@ def _ario_live_class_panel(class_id, class_label, role):
  }
  async function flushIce(id,pc){const queue=pendingIce.get(id)||[];pendingIce.delete(id);for(const candidate of queue){try{await pc.addIceCandidate(candidate);}catch(err){console.warn('queued ICE candidate',err);}}}
  async function ensurePeer(id,name){
-  if(name)peerNames.set(id,name);if(peers.has(id)||!stream)return peers.get(id);
-  const pc=new RTCPeerConnection({iceServers:cfg.iceServers||[{urls:['stun:stun.l.google.com:19302','stun:stun1.l.google.com:19302']}]});peers.set(id,pc);
-  stream.getTracks().forEach(t=>pc.addTrack(t,stream));
-  pc.onicecandidate=e=>{if(e.candidate)call('signal',{to:id,kind:'ice',payload:e.candidate.toJSON()}).catch(()=>{});};
-  pc.ontrack=e=>{let media=remoteStreams.get(id);if(!media){media=new MediaStream();remoteStreams.set(id,media);}if(e.streams&&e.streams[0]){e.streams[0].getTracks().forEach(t=>{if(!media.getTracks().some(x=>x.id===t.id))media.addTrack(t);});}else if(!media.getTracks().some(t=>t.id===e.track.id)){media.addTrack(e.track);}attachVideo(id,peerNames.get(id)||name||id,media,false);};
-  pc.onconnectionstatechange=()=>{if(pc.connectionState==='failed'){say('ارتباط با یکی از اعضا برقرار نشد؛ شبکه یا TURN را بررسی کنید.');}if(pc.connectionState==='connected'){say('تصویر و صدای اعضا متصل شد.');}if(pc.connectionState==='closed'){document.getElementById('arioLiveTile-'+id)?.remove();}};
-  if(String(cfg.username)<String(id)){const offer=await pc.createOffer();await pc.setLocalDescription(offer);await call('signal',{to:id,kind:'offer',payload:pc.localDescription.toJSON()});}
+  if(name)peerNames.set(id,name);
+  if(!stream)return null;
+  let pc=peers.get(id);
+  if(!pc){
+   const servers=Array.isArray(cfg.iceServers)&&cfg.iceServers.length?cfg.iceServers:[
+    {urls:['stun:stun.l.google.com:19302','stun:stun1.l.google.com:19302','stun:stun.cloudflare.com:3478']}
+   ];
+   pc=new RTCPeerConnection({iceServers:servers,bundlePolicy:'max-bundle'});
+   peers.set(id,pc);
+   stream.getTracks().forEach(t=>pc.addTrack(t,stream));
+   pc.onicecandidate=e=>{if(e.candidate)call('signal',{to:id,kind:'ice',payload:e.candidate.toJSON()}).catch(err=>console.warn('ICE send failed',err));};
+   pc.ontrack=e=>{
+    let media=remoteStreams.get(id);
+    if(!media){media=new MediaStream();remoteStreams.set(id,media);}
+    const incoming=e.streams&&e.streams[0]?e.streams[0].getTracks():[e.track];
+    incoming.forEach(t=>{if(!media.getTracks().some(x=>x.id===t.id))media.addTrack(t);});
+    attachVideo(id,peerNames.get(id)||name||id,media,false);
+   };
+   pc.onconnectionstatechange=()=>{
+    console.info('[ARIO LIVE] peer',id,'connection:',pc.connectionState);
+    if(pc.connectionState==='failed'){
+     say('ارتباط با '+(peerNames.get(id)||'یکی از اعضا')+' برقرار نشد؛ در حال تلاش مجدد…');
+     try{pc.restartIce();}catch(_){}
+    }else if(pc.connectionState==='connected'){
+     say('تصویر و صدای اعضا متصل شد.');
+    }else if(pc.connectionState==='disconnected'){
+     say('ارتباط شبکه ناپایدار است؛ در حال اتصال مجدد…');
+    }else if(pc.connectionState==='closed'){
+     document.getElementById('arioLiveTile-'+id)?.remove();
+    }
+   };
+   pc.oniceconnectionstatechange=()=>console.info('[ARIO LIVE] peer',id,'ICE:',pc.iceConnectionState);
+  }
+  // Only one side creates offers. Retry a failed signaling delivery instead of
+  // leaving a permanently-created peer connection with no remote description.
+  const isOfferer=String(cfg.username)<String(id);
+  if(isOfferer && pc.signalingState==='stable' && !pc.remoteDescription){
+   try{
+    const offer=await pc.createOffer();
+    await pc.setLocalDescription(offer);
+    await call('signal',{to:id,kind:'offer',payload:pc.localDescription.toJSON()});
+    pc.__arioOfferSentAt=Date.now();
+   }catch(err){
+    console.warn('[ARIO LIVE] offer failed',id,err);
+    try{if(pc.signalingState==='have-local-offer')await pc.setLocalDescription({type:'rollback'});}catch(_){}
+    throw err;
+   }
+  }else if(isOfferer && pc.signalingState==='have-local-offer' &&
+           Date.now()-(pc.__arioOfferSentAt||0)>3500){
+   try{
+    await call('signal',{to:id,kind:'offer',payload:pc.localDescription.toJSON()});
+    pc.__arioOfferSentAt=Date.now();
+   }catch(err){console.warn('[ARIO LIVE] offer retry failed',id,err);}
+  }
   return pc;
  }
  async function handleSignal(e){
@@ -9242,7 +9330,7 @@ def _ario_live_class_panel(class_id, class_label, role):
   try{if(e.kind==='offer'){if(pc.signalingState!=='stable')await pc.setLocalDescription({type:'rollback'});await pc.setRemoteDescription(e.payload);await flushIce(e.sender,pc);const a=await pc.createAnswer();await pc.setLocalDescription(a);await call('signal',{to:e.sender,kind:'answer',payload:pc.localDescription.toJSON()});}
    else if(e.kind==='answer'&&pc.signalingState!=='stable'){await pc.setRemoteDescription(e.payload);await flushIce(e.sender,pc);}
    else if(e.kind==='ice'&&e.payload){if(pc.remoteDescription&&pc.remoteDescription.type){await pc.addIceCandidate(e.payload);}else{const q=pendingIce.get(e.sender)||[];q.push(e.payload);pendingIce.set(e.sender,q);}}
-  }catch(err){console.warn('WebRTC signal',err);}
+  }catch(err){console.warn('[ARIO LIVE] WebRTC signal failed',e.kind,e.sender,err);say('در حال برقراری ارتباط تصویری با اعضا…');}
  }
  async function join(){
   try{const j=await call('join');meeting=j.meeting;if(j.share_url)showShare(j.share_url);joined=true;lastEvent=0;lastChat=0;
